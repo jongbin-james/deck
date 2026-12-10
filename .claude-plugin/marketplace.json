@@ -1,0 +1,15 @@
+{
+  "name": "jongbin-james-deck",
+  "description": "한국어 발표 자료(PPTX · PDF)를 만드는 Claude Code 플러그인 — deck",
+  "owner": {
+    "name": "jongbin-james",
+    "url": "https://github.com/jongbin-james"
+  },
+  "plugins": [
+    {
+      "name": "deck",
+      "source": "./plugins/deck",
+      "description": "개요와 자료로 한국어 발표 자료(PPTX · PDF)를 만드는 Claude Code 플러그인"
+    }
+  ]
+}

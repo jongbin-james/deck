@@ -1,0 +1,26 @@
+{
+  "name": "deck",
+  "displayName": "Deck — 한국어 발표 자료 만들기",
+  "version": "0.1.0",
+  "description": "개요와 자료를 주면 몇 가지만 묻고 목차 → 시안 → 수정까지 이어서, 네이티브 차트가 살아 있는 PPTX와 PDF를 만듭니다.",
+  "author": { "name": "jongbin-james", "url": "https://github.com/jongbin-james" },
+  "homepage": "https://github.com/jongbin-james/deck",
+  "repository": "https://github.com/jongbin-james/deck",
+  "license": "MIT",
+  "keywords": ["pptx", "presentation", "slides", "korean", "deck"],
+  "userConfig": {
+    "default_accent": {
+      "type": "string",
+      "title": "기본 포인트 컬러",
+      "description": "착수 때 권장안으로 내놓을 포인트 컬러(6자리 hex, 예: 2563EB). 비우면 무채색을 권합니다.",
+      "default": ""
+    },
+    "default_size": {
+      "type": "string",
+      "title": "기본 슬라이드 크기",
+      "description": "착수 때 권장안으로 내놓을 크기.",
+      "options": ["16x9", "4x3", "a4"],
+      "default": "16x9"
+    }
+  }
+}

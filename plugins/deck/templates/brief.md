@@ -1,0 +1,39 @@
+---
+title: ""
+type: ""                 # ir | proposal | report | strategy | training | product — 비우면 개요에서 추론
+purpose: ""              # 이 덱으로 이루려는 것 한 문장
+audience: ""             # 누가 보나 — 직급·사전 지식·관심사. 비우면 개요에서 추론
+decision: ""             # 다 보고 나서 청중이 내릴 결정이나 행동. 비우면 개요에서 추론
+mode: ""                 # present(화면 띄워 발표) | read(보내서 읽힘)
+size: ""                 # 16x9 | 4x3 | a4(A4 가로)
+density: ""              # 비우면 standard. dense = 조밀 읽기형(read에서만, DESIGN.md §4.2) — 장당 정보량이 많은 서면 자료
+length: ""               # 본문 장 수(표지·출처 장 제외), 숫자
+research: ""             # none(받은 자료만) | augment(받은 자료 + 공개 자료로 보강) | full(전면 조사)
+deadline: ""             # YYYY-MM-DD, 없으면 비움
+language: ko
+brand:
+  accent: ""             # 포인트 컬러 6자리 hex. 브랜드 색 → 없으면 Tailwind 팔레트(v3) 600 계열 → 비우면 무채색(잉크) 강조
+  display_font: ""       # 제목 서체(DESIGN.md §3.4). 비우면 Pretendard
+  logo: ""               # 00_inbox/ 안 파일 경로
+confidential_terms: []   # 웹 검색에 넣으면 안 되는 말 — 미공개 회사·제품·고객 이름, 내부 수치. 리서치를 고르면 반드시 확인
+---
+
+# 브리프
+
+<!-- 1단계 착수에서 채운다 — 입력 화면(deck intake) 또는 선택 창. 칸 정의의 정본은 templates/intake.schema.json, 검사는 `deck done 1`. -->
+
+## 개요
+<!-- 사용자가 준 설명 그대로 + 왜 지금 이 덱이 필요한가 -->
+
+## 청중이 이미 아는 것 · 모르는 것
+
+## 꼭 들어갈 것
+
+## 빼야 할 것 · 피할 표현
+
+## 받은 자료 · 더 받으면 좋은 자료
+<!-- 받은 자료는 00_inbox/ 파일 이름으로. 더 받으면 좋은 자료는 착수 때 한 번에 말하고, 기다리지 않는다(필요하면 deck wait) -->
+
+## 결정 기록
+| 날짜 | 결정 | 이유 |
+|---|---|---|

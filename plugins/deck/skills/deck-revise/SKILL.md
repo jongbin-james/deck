@@ -1,0 +1,55 @@
+---
+name: deck-revise
+description: 덱 피드백을 기록하고 종류별 복귀점으로 돌아가 반영 · 재검사한 뒤 새 판으로 보여 주고 닫는다. 「피드백 반영해줘」「3번 장 고쳐줘」「제목 바꿔줘」「이 숫자 틀렸어」「색이 너무 진해」「순서 바꾸자」처럼 만든 덱에 대한 지적이 오면, 시안 확인 · 마무리 때 수정 요청이 오면
+effort: high
+---
+
+# 피드백 — 기록 → 복귀점 → 반영 → 새 판 → 닫기
+
+> 배포판 경로 — 이 문서와 references에 나오는 이름은 아래로 읽는다
+> - 엔진 명령 `deck …` = `node "${CLAUDE_PLUGIN_ROOT}/engine/src/cli.js" …` (Bash 작업 폴더 = 사용자 프로젝트, 덱은 그 아래 `decks/`)
+> - `DESIGN.md` = 프로젝트 맨 위 `deck-design.md`가 있으면 그것, 없으면 `${CLAUDE_PLUGIN_ROOT}/DESIGN.md` · `templates/` = `${CLAUDE_PLUGIN_ROOT}/templates/`
+> - 다른 스킬의 references = `${CLAUDE_PLUGIN_ROOT}/skills/<스킬>/references/`
+
+원장 `05_qa/feedback.jsonl`(추가만)과 보기 파일 `feedback.md`는 `deck feedback`이 관리한다. 직접 고치지 않는다.
+덱을 고치고 새 판으로 보여 준 뒤 닫는 데서 끝난다.
+
+사용자에게 고르거나 확인받을 것(지적 범위가 애매함 · 반영하면 다른 규칙과 부딪힘)은 모두 `AskUserQuestion`으로 묻는다.
+
+## 1. 기록
+
+- 지적을 하나씩 나눠 종류를 정한다. 사용자 말의 요지를 바꾸지 않는다
+
+| 종류 | 무엇 | 복귀점 |
+|---|---|---|
+| copy | 문구 · 제목 · 라벨 · 표기 | 4단계 시안 |
+| design | 배치 · 강조 · 차트·도식 유형 · 색 | 4단계 시안 |
+| logic | 순서 · 장 추가·삭제 · 주장 바꾸기 | 3단계 목차 |
+| fact | 숫자 · 출처 · 사실 관계 | 2단계 리서치(그 사실만) |
+
+- `deck feedback add "{요지}" --type {종류} --slide sNN` → FB-ID
+- 장 전체 인상(「너무 밋밋해」)처럼 종류가 애매하면 design으로 기록하고, 무엇을 바꿀지 안 2–3개를 `AskUserQuestion`으로 확인받는다
+- 칭찬(「이 장 좋다」)은 피드백이 아니다.
+
+## 2. 복귀
+
+- 현재 단계가 복귀점보다 뒤면 `deck reopen {복귀점} --reason "FB-xx"` — 뒤 단계는 「다시 확인 필요」가 되고 승인이 지워진다
+- 현재 단계가 복귀점과 같거나 앞이면 다시 열지 않고 그 단계 안에서 반영
+
+## 3. 반영 — 바뀐 것만
+
+- copy · design: deck.yaml의 해당 장만(`deck:slide-composer` 수정 회차 또는 메인) → `deck render`(작업본) → 눈 검사
+- logic: storyline.md → 목차 재확인 → 시안부터
+- fact: 그 사실만 다시 정리(리서치를 고른 덱이면 그 질문만 `deck:researcher`) → `facts merge` → 핵심 수치표 갱신 → 목차 재확인 → 시안부터
+- **판은 한 번에** — 같은 차례에 받은 지적을 모두 반영한 뒤 `deck snapshot` 한 번으로 새 판을 만들어 보여 준다. 지적마다 판을 만들지 않는다
+- 반영할 수 없거나 반영하면 다른 규칙과 부딪히면(예: 강조색 두 개) 이유와 대안을 말하고 사용자가 정하게 한다
+
+## 4. 닫기
+
+- 반영한 판이 나오면 `deck feedback close FB-xx --note "{무엇을 어떻게 — vN}"`.
+- 반영하지 않기로 사용자와 정했으면 `deck feedback reject FB-xx --note "{이유}"`
+
+## 5. 마무리(5단계)
+
+- 열린 피드백 0 → `deck finalize`(마지막 판)
+- `AskUserQuestion` 「최종본 확인」 → `deck done 5 --confirm`

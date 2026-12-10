@@ -1,0 +1,22 @@
+{
+  "name": "deck-engine",
+  "version": "0.1.0",
+  "private": true,
+  "description": "개요와 자료를 주면 몇 가지만 묻고 목차 → 시안 → 수정까지 이어서, 네이티브 차트가 살아 있는 PPTX와 PDF를 만듭니다.",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@xmldom/xmldom": "0.9.12",
+    "ajv": "8.20.0",
+    "d3-hierarchy": "3.1.3",
+    "d3-sankey": "0.12.3",
+    "fontkit": "3.0.0",
+    "js-yaml": "5.5.0",
+    "jszip": "3.10.2",
+    "lucide": "1.87.0",
+    "pptxgenjs": "4.0.1",
+    "svgpath": "2.6.0"
+  }
+}

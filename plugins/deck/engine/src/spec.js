@@ -1,0 +1,97 @@
+// deck.yaml 읽기와 스키마 검사. 패턴마다 필요한 칸은 패턴 등록부에서 만든다(정본은 패턴 코드).
+import fs from 'node:fs';
+import * as yaml from 'js-yaml';
+import Ajv2019 from 'ajv/dist/2019.js';
+import { PATTERNS, COMMON_FIELDS } from './patterns/index.js';
+
+export function deckSchema() {
+  const slide = {
+    type: 'object',
+    required: ['id', 'pattern'],
+    properties: { ...COMMON_FIELDS },
+    allOf: Object.values(PATTERNS).map((p) => ({
+      if: { properties: { pattern: { const: p.name } }, required: ['pattern'] },
+      then: {
+        required: [...(p.auto ? [] : ['title']), ...(p.schema.required || [])],
+        properties: { ...(p.schema.properties || {}) },
+      },
+    })),
+    unevaluatedProperties: false,
+  };
+  return {
+    type: 'object',
+    required: ['deck', 'slides'],
+    additionalProperties: false,
+    properties: {
+      deck: {
+        type: 'object',
+        required: ['title', 'mode'],
+        additionalProperties: false,
+        properties: {
+          title: { type: 'string' },
+          type: { type: 'string' },
+          mode: { enum: ['present', 'read'] },
+          accent: { type: 'string', pattern: '^#?[0-9A-Fa-f]{6}$' },
+          accentSoft: { type: 'string', pattern: '^#?[0-9A-Fa-f]{6}$' },
+          fonts: { type: 'object' },
+          company: { type: 'string' },
+          author: { type: 'string' },
+          language: { type: 'string' },
+          density: { enum: ['standard', 'dense'] },
+          size: { enum: ['16x9', '4x3', 'a4'] }, // 슬라이드 크기(DESIGN.md sizes) — 브리프 size를 따른다 // dense = 조밀 읽기형(DESIGN.md §4.2) — read 모드에서만
+          citations: { enum: ['footer', 'chapter'] }, // chapter = 「챕터-순번」 위첨자 + 장 아래 번호만 + 출처 표
+        },
+      },
+      slides: { type: 'array', minItems: 1, items: slide },
+    },
+  };
+}
+
+let validator = null;
+function getValidator() {
+  if (!validator) {
+    const ajv = new Ajv2019({ allErrors: true, strict: false });
+    validator = ajv.compile(deckSchema());
+  }
+  return validator;
+}
+
+function korean(err, spec) {
+  const m = err.instancePath.match(/^\/slides\/(\d+)/);
+  const where = m ? `${Number(m[1]) + 1}번 장(${spec.slides?.[m[1]]?.id || '?'})` : 'deck';
+  const at = err.instancePath.replace(/^\/slides\/\d+/, '') || '/';
+  const p = err.params || {};
+  switch (err.keyword) {
+    case 'required': return `${where} ${at}: 필수 칸 없음 — ${p.missingProperty}`;
+    case 'unevaluatedProperties':
+    case 'additionalProperties': return `${where} ${at}: 모르는 칸 — ${p.unevaluatedProperty || p.additionalProperty}(오타이거나 이 패턴에 없는 칸)`;
+    case 'enum': return `${where} ${at}: 허용 값이 아님 — ${(p.allowedValues || []).join(' | ')}`;
+    case 'type': return `${where} ${at}: 형식이 다름 — ${p.type} 이어야 함`;
+    case 'minItems': return `${where} ${at}: 항목이 ${p.limit}개 이상이어야 함`;
+    case 'maxItems': return `${where} ${at}: 항목이 ${p.limit}개 이하여야 함`;
+    case 'pattern': return `${where} ${at}: 형식이 다름 — ${p.pattern}`;
+    case 'minimum':
+    case 'maximum': return `${where} ${at}: 범위 밖 — ${err.message}`;
+    case 'if': return null; // 하위 오류가 따로 나온다
+    default: return `${where} ${at}: ${err.message}`;
+  }
+}
+
+/** deck.yaml → { spec, errors[] } */
+export function loadSpec(file) {
+  const spec = yaml.load(fs.readFileSync(file, 'utf8'));
+  const validate = getValidator();
+  const errors = [];
+  if (!validate(spec)) {
+    for (const e of validate.errors) {
+      const msg = korean(e, spec);
+      if (msg && !errors.includes(msg)) errors.push(msg);
+    }
+  }
+  const seen = new Set();
+  for (const s of spec?.slides || []) {
+    if (seen.has(s.id)) errors.push(`장 ID 중복: ${s.id}`);
+    seen.add(s.id);
+  }
+  return { spec, errors };
+}

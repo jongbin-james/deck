@@ -1,0 +1,619 @@
+#!/usr/bin/env node
+// deck CLI — 엔진 명령. bin/deck이 이 파일을 부른다.
+// 덱 폴더를 주지 않으면 decks/.current(마지막으로 연 덱)를 쓴다.
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { spawnSync } from 'node:child_process';
+import { PROJECT, ROOT } from './tokens.js';
+
+const DECKS = path.join(PROJECT, 'decks');
+const CURRENT = path.join(DECKS, '.current');
+const DECK_TYPES = ['ir', 'proposal', 'report', 'strategy', 'training', 'product'];
+
+/** progress 모듈에 lint를 꽂아 5단계 완료 조건에 「deck lint 오류 0」을 넣는다 */
+async function withLinter() {
+  const P = await import('./progress.js');
+  const L = await import('./lint.js');
+  P.setLinter(L.lintDeck);
+  return P;
+}
+
+export function resolveDeck(arg) {
+  if (arg) {
+    const p = path.isAbsolute(arg) ? arg : fs.existsSync(path.resolve(arg)) ? path.resolve(arg) : path.join(DECKS, arg);
+    if (!fs.existsSync(p)) throw new Error(`덱 폴더가 없습니다: ${arg}`);
+    return p;
+  }
+  if (fs.existsSync(CURRENT)) {
+    const slug = fs.readFileSync(CURRENT, 'utf8').trim();
+    const p = path.join(DECKS, slug);
+    if (fs.existsSync(p)) return p;
+  }
+  const list = fs.existsSync(DECKS) ? fs.readdirSync(DECKS).filter((d) => fs.existsSync(path.join(DECKS, d, 'progress.json'))) : [];
+  if (list.length === 1) return path.join(DECKS, list[0]);
+  throw new Error('어느 덱인지 모릅니다. 덱 폴더를 인자로 주거나 `deck use <slug>`로 정하세요.');
+}
+
+function versions(deckDir) {
+  const out = path.join(deckDir, '04_out');
+  if (!fs.existsSync(out)) return [];
+  return fs.readdirSync(out).filter((d) => /^v\d+$/.test(d)).sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
+}
+
+/**
+ * 판 폴더 — 작업본(04_out/work, render가 덮어씀)과 고정한 판(04_out/vN, snapshot이 만듦).
+ * version: 'work' · 'vN' · 'N' · 'latest'(마지막 고정 판). 기본은 작업본.
+ */
+export function versionDir(deckDir, { version = 'work', next = false } = {}) {
+  const vs = versions(deckDir);
+  const out = path.join(deckDir, '04_out');
+  if (next) return path.join(out, `v${vs.length ? Number(vs[vs.length - 1].slice(1)) + 1 : 1}`);
+  if (version === true || version === 'work') return path.join(out, 'work');
+  if (version === 'latest') {
+    if (!vs.length) throw new Error('고정한 판이 없습니다. deck snapshot으로 작업본을 판으로 고정하세요.');
+    return path.join(out, vs[vs.length - 1]);
+  }
+  return path.join(out, String(version).startsWith('v') ? String(version) : `v${version}`);
+}
+const qaDirOf = (deckDir, dir) => path.join(deckDir, '05_qa', path.basename(dir));
+
+function parseArgs(argv) {
+  const pos = [];
+  const flags = {};
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a.startsWith('--')) {
+      const k = a.slice(2);
+      const v = argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[++i] : true;
+      flags[k] = v;
+    } else pos.push(a);
+  }
+  return { pos, flags };
+}
+
+function printIssues(issues) {
+  const order = { error: 0, warn: 1 };
+  for (const i of [...issues].sort((a, b) => order[a.level] - order[b.level])) {
+    console.log(`  ${i.level === 'error' ? '오류' : '주의'} ${i.slide} ${i.id} ${i.rule ? `[${i.rule}]` : ''} ${i.msg}`);
+  }
+}
+
+/** PowerPoint 세션 시간 예상(초) — 글 상자마다 줄 조회가 대부분. 제한 = 예상의 1.5배를 30초 단위로 올림, 최소 240 */
+export function sessionEstimate(layoutFile, query = true) {
+  let text = 0;
+  let other = 0;
+  try {
+    const l = JSON.parse(fs.readFileSync(layoutFile, 'utf8'));
+    for (const sl of l.slides || []) for (const el of sl.elements || []) (el.kind === 'text' ? (text += 1) : (other += 1));
+  } catch {
+    /* layout.json이 없으면 기본값 */
+  }
+  const seconds = Math.round(query ? 20 + 0.2 * text + 0.05 * other : 20 + 0.02 * (text + other));
+  return { text, other, seconds, timeout: Math.max(240, Math.ceil((1.5 * seconds) / 30) * 30) };
+}
+
+const COMMANDS = {
+  async build(pos, flags) {
+    const { build } = await import('./build.js');
+    const deckDir = resolveDeck(pos[0]);
+    // 작업본은 매번 비우고 다시 만든다(지난 실행의 PDF · 검사 결과가 남아 섞이지 않게)
+    const outDir = versionDir(deckDir);
+    for (const d of [outDir, qaDirOf(deckDir, outDir)]) fs.rmSync(d, { recursive: true, force: true });
+    const r = await build({ deckDir, outDir });
+    if (r.errors.length) {
+      console.log('deck.yaml 스키마 오류:');
+      for (const e of r.errors) console.log(`  ${e}`);
+      return 1;
+    }
+    console.log(`빌드: ${path.relative(PROJECT, r.pptx)}`);
+    if (r.issues.length) printIssues(r.issues);
+    else console.log('  문제 없음');
+    return r.ok ? 0 : 1;
+  },
+
+  async pdf(pos, flags) {
+    const { officeSession, officeBackend } = await import('./office/index.js');
+    const deckDir = resolveDeck(pos[0]);
+    const dir = versionDir(deckDir, { version: flags.version || 'work' });
+    const query = !flags['no-query'];
+    const est = sessionEstimate(path.join(dir, 'layout.json'), query);
+    const timeoutS = flags.timeout ? Number(flags.timeout) : est.timeout;
+    if (officeBackend() !== 'none') console.log(`PowerPoint 세션: 글 상자 ${est.text}개 · 그 밖 ${est.other}개 → 예상 ${est.seconds}초, 제한 ${timeoutS}초${query ? '' : ' (줄 조회 생략)'}`);
+    const r = await officeSession({
+      pptx: path.join(dir, 'deck.pptx'),
+      pdf: path.join(dir, 'deck.pdf'),
+      roundtrip: path.join(dir, 'deck.roundtrip.pptx'),
+      query,
+      timeoutMs: timeoutS * 1000,
+    });
+    if (!r.ok) {
+      console.log(`PowerPoint 세션 실패: ${r.error}`);
+      return 1;
+    }
+    if (r.skipped) {
+      fs.writeFileSync(path.join(dir, 'session.json'), JSON.stringify({ backend: r.backend, skipped: true, queried: false, shapes: [] }, null, 1));
+      console.log('PowerPoint 연동 없음 — PPTX만 만들었습니다. PDF · 실제 줄바꿈 검사는 건너뛰고 엔진 줄 예측으로만 판정합니다(PDF는 PowerPoint에서 직접 저장)');
+      return 0;
+    }
+    fs.writeFileSync(path.join(dir, 'session.json'), JSON.stringify({ backend: r.backend, ms: r.ms, queried: query, ...r.layout }, null, 1));
+    console.log(`PDF: ${path.relative(PROJECT, path.join(dir, 'deck.pdf'))} (${(r.ms / 1000).toFixed(1)}초, ${query ? `도형 ${r.layout.shapes.length}개 조회` : '줄 조회 생략'})`);
+    return 0;
+  },
+
+  async shots(pos, flags) {
+    const { pdfToPngs, contactSheet } = await import('./shots.js');
+    const deckDir = resolveDeck(pos[0]);
+    const dir = versionDir(deckDir, { version: flags.version || 'work' });
+    const qa = qaDirOf(deckDir, dir);
+    const pdf = path.join(dir, 'deck.pdf');
+    // 장 그림은 선택 기능 — PDF(PowerPoint 연동) · pdftoppm(poppler)이 없으면 건너뛴다. 눈 검사는 PDF를 직접 읽어도 된다
+    if (!fs.existsSync(pdf)) {
+      console.log('장 그림 건너뜀 — PDF 없음(PowerPoint 연동 없음)');
+      return 0;
+    }
+    let pngs = [];
+    try {
+      pngs = pdfToPngs(pdf, path.join(qa, 'png'));
+    } catch (e) {
+      console.log(`장 그림 건너뜀 — pdftoppm 없음(선택: brew install poppler). 눈 검사는 ${path.relative(PROJECT, pdf)}를 직접 읽습니다`);
+      return 0;
+    }
+    const sheet = contactSheet(pngs, path.join(qa, 'sheet.png'), { cols: 4, thumbW: 480 });
+    // lab: design-critic이 읽을 추출 텍스트(공식 pptx 스킬의 slide_text.py) — .venv가 있을 때만
+    const py = path.join(ROOT, '.venv', 'bin', 'python');
+    let st = null;
+    if (fs.existsSync(py)) {
+      st = spawnSync(py, [path.join(ROOT, 'engine', 'vendor', 'anthropic-pptx', 'slide_text.py'), path.join(dir, 'deck.pptx')], { encoding: 'utf8' });
+      if (st.status === 0) fs.writeFileSync(path.join(qa, 'text.md'), st.stdout);
+      else console.log(`  주의 텍스트 추출 실패: ${(st.stderr || '').trim().split('\n').pop()}`);
+    }
+    console.log(`PNG ${pngs.length}장${sheet ? ` · 접촉 시트: ${path.relative(PROJECT, sheet)}` : ' (접촉 시트 건너뜀 — .venv 없음)'}${st?.status === 0 ? ' · text.md' : ''}`);
+    return 0;
+  },
+
+  async check(pos, flags) {
+    const { check } = await import('./check.js');
+    const deckDir = resolveDeck(pos[0]);
+    const dir = versionDir(deckDir, { version: flags.version || 'work' });
+    const qa = qaDirOf(deckDir, dir);
+    const r = await check({ deckDir, outDir: dir, qaDir: qa });
+    for (const x of r.results) {
+      console.log(`  ${x.status.padEnd(4)} ${x.title}`);
+      if (x.status === 'FAIL' || x.status === 'WARN') for (const d of x.details.slice(0, 6)) console.log(`       - ${d}`);
+    }
+    console.log(`판정: ${r.ok ? 'PASS' : 'FAIL'} · 보고서 ${path.relative(PROJECT, path.join(qa, 'auto-report.md'))}`);
+    return r.ok ? 0 : 1;
+  },
+
+  /** build → pdf → shots → check 한 번에 */
+  async render(pos, flags) {
+    const b = await COMMANDS.build(pos, flags);
+    if (b !== 0 && !flags.force) {
+      console.log('빌드 오류가 있어 멈춥니다(--force로 계속).');
+      return b;
+    }
+    const pass = { timeout: flags.timeout, 'no-query': flags['no-query'] };
+    if ((await COMMANDS.pdf(pos, pass)) !== 0) return 1;
+    await COMMANDS.shots(pos, pass);
+    return COMMANDS.check(pos, pass);
+  },
+
+  /** 작업본을 사용자에게 보여 줄 판(vN)으로 고정 — 시안 확인 · 수정본 확인 때만 */
+  async snapshot(pos, flags) {
+    const deckDir = resolveDeck(pos[0]);
+    const work = versionDir(deckDir);
+    const qaWork = qaDirOf(deckDir, work);
+    if (!fs.existsSync(path.join(work, 'deck.pptx'))) throw new Error('작업본이 없습니다 — deck render 먼저');
+    const spec = path.join(deckDir, '03_spec', 'deck.yaml');
+    if (fs.existsSync(spec) && fs.statSync(spec).mtimeMs > fs.statSync(path.join(work, 'deck.pptx')).mtimeMs) throw new Error('deck.yaml이 작업본보다 새것입니다 — deck render 먼저');
+    let auto = null;
+    try {
+      auto = JSON.parse(fs.readFileSync(path.join(qaWork, 'auto-report.json'), 'utf8'));
+    } catch {}
+    if (!auto?.ok && !flags.force) throw new Error('작업본 deck check가 PASS가 아닙니다 — 고치고 다시 render(정말 고정하려면 --force)');
+    const last = versions(deckDir).at(-1);
+    if (last && !flags.force) {
+      const same = (a, b) => fs.existsSync(a) && fs.existsSync(b) && fs.readFileSync(a).equals(fs.readFileSync(b));
+      if (same(path.join(deckDir, '04_out', last, 'deck.pptx'), path.join(work, 'deck.pptx'))) {
+        console.log(`작업본이 ${last}과 같습니다 — 새 판을 만들지 않습니다`);
+        return 0;
+      }
+    }
+    const dest = versionDir(deckDir, { next: true });
+    fs.cpSync(work, dest, { recursive: true });
+    if (fs.existsSync(qaWork)) fs.cpSync(qaWork, qaDirOf(deckDir, dest), { recursive: true });
+    console.log(`판 고정: ${path.relative(PROJECT, dest)}${auto?.ok ? '' : ' (check FAIL인 채 --force)'}`);
+    return 0;
+  },
+
+  async patterns(pos, flags) {
+    const { catalog } = await import('./patterns/index.js');
+    const list = catalog();
+    if (flags.json) {
+      console.log(JSON.stringify(list, null, 1));
+      return 0;
+    }
+    for (const p of list) {
+      console.log(`\n## ${p.name}${p.chrome ? '' : ' (틀 장 — 머리꼬리 없음)'}`);
+      console.log(p.summary);
+      if (p.required.length) console.log(`필수: ${p.required.join(', ')}`);
+      if (p.fields.length) console.log(`칸: ${p.fields.join(', ')}`);
+      for (const b of p.budget) console.log(`- ${b}`);
+    }
+    console.log('\n모든 장 공통: id(sNN) · pattern · title(액션 타이틀, 2줄 이내) · section · lead(1줄) · footnotes · notes');
+    return 0;
+  },
+
+  // Lucide 아이콘 이름 찾기(DESIGN.md §8 · DV-13). 영어 낱말로 찾는다: deck icons chart bar
+  async icons(pos, flags) {
+    const { searchIcons, resolveIcon, suggestIcons, lucideVersion } = await import('./icons.js');
+    const q = pos.join(' ').trim();
+    const limit = Number(flags.limit) || 60;
+    const r = searchIcons(q, limit);
+    if (flags.json) {
+      console.log(JSON.stringify({ lucide: lucideVersion(), query: q, ...r }, null, 1));
+      return 0;
+    }
+    console.log(`Lucide ${lucideVersion()} — ${q ? `「${q}」 ` : ''}${r.total}개${r.total > r.names.length ? ` 중 ${r.names.length}개(--limit N)` : ''}`);
+    const exact = q && resolveIcon(q.replace(/\s+/g, '-'));
+    if (exact?.alias) console.log(`「${exact.name}」은 옛 이름(별칭)입니다 — 지금 이름 ${exact.canonical}으로 씁니다`);
+    if (r.names.length) console.log(r.names.join('  '));
+    else if (!exact) {
+      const near = suggestIcons(q, 8);
+      console.log(`없음${near.length ? ` — 비슷한 이름: ${near.join('  ')}` : ''}`);
+    }
+    console.log('\n모양 확인: https://lucide.dev/icons/<이름> · deck.yaml에는 이름만(예: icon: truck)');
+    return 0;
+  },
+
+  // ── 하네스: 덱 만들기 · 진행 상태 ─────────────────────
+  /** 착수 입력 화면 — 로컬 서버로 띄우고 제출 한 번을 기다린다(Claude는 백그라운드로 실행) */
+  async intake(pos, flags) {
+    const { startIntake, openBrowser } = await import('./intake.js');
+    const deckDir = resolveDeck(pos[0]);
+    const timeoutMin = Number(flags.timeout) || 60;
+    const s = await startIntake({ deckDir, timeoutMs: timeoutMin * 60 * 1000 });
+    console.log(`입력 화면: ${s.url}`);
+    if (!flags['no-open'] && !openBrowser(s.url)) console.log('  브라우저를 열지 못했습니다 — 위 주소를 직접 여세요');
+    console.log(`  제출을 기다립니다(최대 ${timeoutMin}분). 제출하면 brief.md · 00_inbox를 채우고 끝납니다`);
+    const r = await s.done;
+    if (!r.submitted) {
+      console.log(`제출 없이 끝났습니다(${r.reason === 'timeout' ? '시간 초과' : '닫힘'}) — 선택 창으로 착수하거나 deck intake를 다시 실행하세요`);
+      return 1;
+    }
+    const v = r.values;
+    console.log(`제출 받음: ${path.relative(PROJECT, path.join(deckDir, 'brief.md'))} · intake.json`);
+    console.log(`  ${v.title} · ${v.mode} · ${v.size} · ${v.length}장 · 리서치 ${v.research} · 포인트 컬러 ${v['brand.accent'] || '무채색'}`);
+    console.log(`  자료 ${r.files.length}개${r.files.length ? `: ${r.files.join(', ')}` : ''}`);
+    return 0;
+  },
+
+  async init(pos, flags) {
+    const P = await import('./progress.js');
+    const slug = pos[0];
+    if (!slug || !/^[a-z0-9][a-z0-9-]*$/.test(slug)) throw new Error('slug는 영문 소문자·숫자·하이픈으로 씁니다(예: ir-2027)');
+    const type = typeof flags.type === 'string' ? flags.type : '';
+    if (type && !DECK_TYPES.includes(type)) throw new Error(`--type은 ${DECK_TYPES.join('|')}`);
+    const dir = path.join(DECKS, `${new Date().toISOString().slice(0, 7)}-${slug}`);
+    P.init(dir, { title: typeof flags.title === 'string' ? flags.title : '', type });
+    fs.writeFileSync(CURRENT, path.basename(dir));
+    console.log(`덱 생성: ${path.relative(PROJECT, dir)} (현재 덱으로 지정)`);
+    return 0;
+  },
+
+  async progress(pos, flags) {
+    const P = await withLinter();
+    if (flags.stages) {
+      console.log(P.stagesTable());
+      return 0;
+    }
+    if (flags.all) {
+      const list = fs.existsSync(DECKS) ? fs.readdirSync(DECKS).filter((d) => fs.existsSync(path.join(DECKS, d, 'progress.json'))) : [];
+      if (!list.length) console.log('덱이 없습니다. deck init <slug>');
+      for (const d of list) {
+        const data = P.load(path.join(DECKS, d));
+        const n = P.openStage(data);
+        console.log(`${d}: ${n ? `${n}단계 ${data.stages.find((s) => s.id === n).name}` : '완료'}${P.isLegacy(data) ? ' (이전 방식)' : ''}`);
+      }
+      return 0;
+    }
+    console.log(P.show(resolveDeck(pos[0])));
+    return 0;
+  },
+
+  async done(pos, flags) {
+    const P = await withLinter();
+    const n = Number(pos[0]);
+    if (!Number.isInteger(n)) throw new Error('사용: deck done N [덱] [--confirm "사유"]');
+    const deck = resolveDeck(pos[1]);
+    const r = P.done(deck, n, { confirm: typeof flags.confirm === 'string' ? flags.confirm : undefined });
+    for (const m of r.msg) console.log(m);
+    if (r.ok) console.log(r.next ? `다음: ${r.next}` : '모든 단계를 마쳤습니다');
+    return r.ok ? 0 : 1;
+  },
+
+  async reopen(pos, flags) {
+    const P = await import('./progress.js');
+    console.log(P.reopen(resolveDeck(pos[1]), Number(pos[0]), typeof flags.reason === 'string' ? flags.reason : ''));
+    return 0;
+  },
+
+  async wait(pos) {
+    const P = await import('./progress.js');
+    if (!pos[0]) throw new Error('사용: deck wait "무엇을 기다리는지"');
+    P.addWait(resolveDeck(pos[1]), pos[0]);
+    console.log(`대기 등록: ${pos[0]}`);
+    return 0;
+  },
+
+  async received(pos) {
+    const P = await import('./progress.js');
+    console.log(`받음: ${P.received(resolveDeck(pos[1]), pos[0] || '')}`);
+    return 0;
+  },
+
+  async note(pos) {
+    const P = await import('./progress.js');
+    if (!pos[0]) throw new Error('사용: deck note "어디까지 했는지"');
+    P.note(resolveDeck(pos[1]), pos[0]);
+    console.log('기록했습니다');
+    return 0;
+  },
+
+  // ── 검사 ─────────────────────────────────────────────
+  async lint(pos, flags) {
+    const L = await import('./lint.js');
+    if (flags.rules) {
+      console.log(L.rulesTable());
+      return 0;
+    }
+    const t = pos[0];
+    const single = t && fs.existsSync(path.resolve(t)) && fs.statSync(path.resolve(t)).isFile();
+    const results = single ? [L.lintFile(path.resolve(t))] : L.lintDeck(resolveDeck(t)).results;
+    const errors = results.reduce((a, r) => a + r.errors, 0);
+    if (flags.json) {
+      console.log(JSON.stringify(single ? results[0] : results, null, 1));
+      return errors ? 1 : 0;
+    }
+    for (const r of results) {
+      if (!r.kind) {
+        console.log(`${path.relative(PROJECT, r.file)}: 린트 대상이 아닙니다`);
+        continue;
+      }
+      console.log(`${path.relative(PROJECT, r.file)}: 오류 ${r.errors} · 주의 ${r.warns}`);
+      for (const i of r.items) console.log(`  ${i.level === 'error' ? '오류' : '주의'} [${i.rule}] ${i.where} ${i.msg}`);
+    }
+    return errors ? 1 : 0;
+  },
+
+  /** 스토리라인 제목만 차례로 — 가로 논리 점검 · 목차 확인 질문용 */
+  async story(pos) {
+    const { parseStoryline } = await import('./lint.js');
+    const deck = resolveDeck(pos[0]);
+    const f = path.join(deck, '02_story', 'storyline.md');
+    if (!fs.existsSync(f)) throw new Error('02_story/storyline.md가 없습니다');
+    const text = fs.readFileSync(f, 'utf8');
+    const msg = (text.match(/##\s*한 줄 메시지\s*\n+([^\n#][^\n]*)/) || [])[1];
+    if (msg) console.log(`한 줄 메시지: ${msg.trim()}\n`);
+    let sec = null;
+    for (const s of parseStoryline(text)) {
+      const se = s.fields['섹션'] || '';
+      if (se && se !== sec) {
+        console.log(`[${se}]`);
+        sec = se;
+      }
+      const ev = s.fields['근거'] ? `  (${s.fields['근거']})` : '';
+      console.log(`${s.id}  ${s.fields['제목'] || `(제목 없음 — ${s.fields['장 유형'] || s.head})`}${ev}`);
+    }
+    return 0;
+  },
+
+  async facts(pos) {
+    const P = await import('./progress.js');
+    const sub = pos[0];
+    const deck = resolveDeck(pos[1]);
+    if (sub === 'merge') {
+      const a = P.factsMerge(deck);
+      console.log(`합침: 사실 ${a.facts}개 · 출처 ${a.sources}개 추가 → 01_research/facts.yaml · sources.yaml`);
+    } else if (sub !== 'check') throw new Error('사용: deck facts check|merge [덱]');
+    const r = P.factsCheck(deck);
+    console.log(`facts check: 사실 ${r.facts}개 · 출처 ${r.sources}개 · 오류 ${r.errors.length} · 주의 ${r.warns.length}`);
+    for (const e of r.errors) console.log(`  오류 ${e}`);
+    for (const w of r.warns) console.log(`  주의 ${w}`);
+    return r.errors.length ? 1 : 0;
+  },
+
+  // ── 피드백 원장(추가만) ─────────────────────────────────
+  async feedback(pos, flags) {
+    const P = await import('./progress.js');
+    const sub = pos[0];
+    if (sub === 'add') {
+      const deck = resolveDeck(pos[2]);
+      const r = P.feedbackAdd(deck, { text: pos[1] || '', slide: typeof flags.slide === 'string' ? flags.slide : '', type: flags.type });
+      console.log(`${r.id} 기록 · 복귀점 ${r.back}단계 — deck reopen ${r.back} --reason "${r.id}"`);
+      return 0;
+    }
+    if (sub === 'close' || sub === 'reject') {
+      const L = await import('./lessons.js');
+      const str = (k) => (typeof flags[k] === 'string' ? flags[k] : '');
+      P.feedbackClose(resolveDeck(pos[2]), pos[1], str('note'), sub, { lesson: str('lesson'), once: str('once'), lessonIds: L.loadLessons().map((l) => l.id) });
+      console.log(`${pos[1]} ${sub === 'close' ? `닫음 · ${str('lesson') || `일회성 — ${str('once')}`}` : '반려'}`);
+      return 0;
+    }
+    if (sub === 'list' || !sub) {
+      const items = P.renderFeedback(resolveDeck(pos[1]));
+      if (!items.length) console.log('피드백이 없습니다');
+      for (const i of items) console.log(`${i.id} [${i.status}] ${i.slide || '-'} ${i.type} — ${i.text}`);
+      return 0;
+    }
+    throw new Error('사용: deck feedback add "내용" --type copy|design|logic|fact [--slide s03] · close FB-01 --note "…" --lesson L-01|--once "사유" · reject FB-01 --note "…" · list');
+  },
+
+  // ── 교훈 원장 · 좋은 예시(학습 고리) ─────────────────────
+  async lessons(pos, flags) {
+    const L = await import('./lessons.js');
+    const sub = pos[0];
+    if (sub === 'check') {
+      const { RULES } = await import('./lint.js');
+      const r = L.checkLessons(RULES.map((x) => x.id));
+      console.log(`lessons check: 교훈 ${r.lessons}개 · 오류 ${r.errors.length} · 주의 ${r.warns.length}`);
+      for (const e of r.errors) console.log(`  오류 ${e}`);
+      for (const w of r.warns) console.log(`  주의 ${w}`);
+      return r.errors.length ? 1 : 0;
+    }
+    if (sub === 'find') {
+      const hits = L.findLessons(pos.slice(1).join(' '));
+      if (!hits.length) console.log('비슷한 교훈 없음 — 새 교훈 후보');
+      for (const l of hits) console.log(`${l.id} [${l.type} · ${l.status} · 재발 ${(l.recur || []).length}] ${l.pattern}\n  보강: ${(l.guards || []).join(' · ')} (가장 센 층: ${l.level})`);
+      return 0;
+    }
+    if (sub === 'layers') {
+      L.LAYERS.forEach((y, i) => console.log(`${i + 1}. ${y} — ${L.LAYER_NAME[y]}`));
+      return 0;
+    }
+    if (flags.checklist || !sub) {
+      const types = typeof flags.type === 'string' ? flags.type.split(',') : L.TYPES;
+      console.log(L.checklist({ types }));
+      return 0;
+    }
+    throw new Error('사용: deck lessons [--checklist] [--type design,copy] · lessons check · lessons find 낱말… · lessons layers');
+  },
+
+  async exemplar(pos, flags) {
+    const L = await import('./lessons.js');
+    if (pos[0] === 'add') {
+      const deck = resolveDeck(pos[2]);
+      const dir = versionDir(deck, { version: typeof flags.version === 'string' ? flags.version : 'latest' });
+      const r = L.addExemplar(deck, { page: pos[1], version: path.basename(dir), why: typeof flags.why === 'string' ? flags.why : '', kind: typeof flags.kind === 'string' ? flags.kind : 'praise', slide: typeof flags.slide === 'string' ? flags.slide : '' });
+      console.log(`${r.id} 저장 — library/exemplars/${r.file}`);
+      return 0;
+    }
+    if (pos[0] === 'list' || !pos[0]) {
+      const ex = L.loadExemplars();
+      if (!ex.length) console.log('좋은 예시가 없습니다');
+      for (const e of ex) console.log(`${e.id} ${e.deck} ${e.version} p${e.page} [${e.kind}] — ${e.why}`);
+      return 0;
+    }
+    throw new Error('사용: deck exemplar add <쪽번호> --why "무엇이 좋았나" [--version vN] [--kind praise|draft] [--slide sNN] · exemplar list');
+  },
+
+  /** 승인한 판을 final/로 */
+  async finalize(pos, flags) {
+    const deck = resolveDeck(pos[0]);
+    const dir = versionDir(deck, { version: typeof flags.version === 'string' ? flags.version : 'latest' });
+    const v = path.basename(dir);
+    if (v === 'work') throw new Error('최종본은 고정한 판(vN)에서만 만듭니다 — deck snapshot 먼저');
+    let auto = null;
+    try {
+      auto = JSON.parse(fs.readFileSync(path.join(deck, '05_qa', v, 'auto-report.json'), 'utf8'));
+    } catch {}
+    if (!auto?.ok) throw new Error(`${v}의 deck check가 PASS가 아닙니다 — 고쳐서 render → snapshot 먼저`);
+    const fin = path.join(deck, 'final');
+    fs.mkdirSync(fin, { recursive: true });
+    const name = path.basename(deck).replace(/^\d{4}-\d{2}-/, '');
+    // PowerPoint 연동 없이 만든 판(session.skipped)은 PDF 없이 마무리한다 — VERSION에 「pdf: none」
+    let noPdf = false;
+    try {
+      noPdf = JSON.parse(fs.readFileSync(path.join(dir, 'session.json'), 'utf8')).skipped === true;
+    } catch {}
+    for (const ext of noPdf ? ['pptx'] : ['pptx', 'pdf']) {
+      const src = path.join(dir, `deck.${ext}`);
+      if (!fs.existsSync(src)) throw new Error(`${v}/deck.${ext}가 없습니다 — deck pdf 먼저`);
+      fs.copyFileSync(src, path.join(fin, `${name}.${ext}`));
+    }
+    fs.writeFileSync(path.join(fin, 'VERSION'), `${v}\n${new Date().toISOString()}\n${noPdf ? 'pdf: none\n' : ''}`);
+    console.log(`최종본: ${path.relative(PROJECT, fin)}/${name}.pptx${noPdf ? ' (PDF 없음 — PowerPoint 연동 없이 만든 판. PowerPoint에서 PDF로 저장하세요)' : ' · .pdf'} (${v})`);
+    return 0;
+  },
+
+  // ── effort: 위임 · 메인 판단 턴의 추론 깊이 ─────────────
+  async effort(pos, flags) {
+    const E = await import('./effort.js');
+    if (flags.table) {
+      console.log(E.policyTable());
+      return 0;
+    }
+    if (flags.check) {
+      const errs = E.checkFrontmatter();
+      for (const e of errs) console.log(`  오류 ${e}`);
+      console.log(errs.length ? `판정: FAIL ${errs.length}건 — 정본은 library/effort-policy.yaml` : '판정: PASS — frontmatter와 정책 일치');
+      return errs.length ? 1 : 0;
+    }
+    const target = pos[0];
+    if (!target) throw new Error('사용: deck effort <실행자|스킬|main> [덱] [--round N] [--items N] [--kind 종류] [--recur] · --table · --check');
+    let deck = null;
+    try {
+      deck = resolveDeck(pos[1]);
+    } catch {
+      /* 덱 없이도 정책만으로 판정 */
+    }
+    const r = E.decide(target, { round: flags.round, items: flags.items, kind: flags.kind, recur: !!flags.recur }, { signals: E.deckSignals(deck) });
+    console.log(`${r.target} → ${r.level}`);
+    console.log(`  근거: ${r.reasons.join(' · ')}${deck ? '' : ' (덱 없음 — 재발 · 판돈 미반영)'}`);
+    return 0;
+  },
+
+  async doctor(pos, flags) {
+    const { doctor } = await import('./doctor.js');
+    return doctor({ live: !!flags.live });
+  },
+
+  async selftest(pos, flags) {
+    const { selftest } = await import('./doctor.js');
+    return selftest({ live: !!flags.live });
+  },
+
+  async use(pos) {
+    const deckDir = resolveDeck(pos[0]);
+    fs.mkdirSync(DECKS, { recursive: true });
+    fs.writeFileSync(CURRENT, path.basename(deckDir));
+    console.log(`현재 덱: ${path.basename(deckDir)}`);
+    return 0;
+  },
+};
+
+const HELP = `사용: deck <명령> [인자] [덱] [옵션]   (덱을 빼면 decks/.current)
+
+덱·진행
+  init <slug> [--type ir|proposal|report|strategy|training|product] [--title "…"]
+  intake [덱] [--no-open] [--timeout 분]  착수 입력 화면(브라우저)을 띄우고 제출 한 번을 기다림 → brief.md · 00_inbox
+  use <덱> · progress [--stages|--all] · done N [--confirm "사유"] · reopen N --reason "…"
+  wait "무엇" · received "무엇" · note "한 줄"
+리서치·검사
+  facts check|merge · story · lint [파일] [--rules] [--json] · patterns [--json] · icons [영어 낱말] [--limit N]
+만들기
+  render [--force] [--timeout 초] [--no-query]   작업본(04_out/work)에 덮어씀 = build → pdf → shots → check
+  snapshot [--force]                              작업본을 보여 줄 판(vN)으로 고정 — 시안 · 수정본 확인 때만
+  finalize [--version vN]                         마지막 판(또는 지정 판)을 final/로
+  build · pdf · shots · check [--version work|vN]  render를 나눠서
+피드백
+  feedback add "내용" --type copy|design|logic|fact [--slide sNN] · feedback list
+  feedback close FB-01 --note "…" --lesson L-01|--once "사유" · feedback reject FB-01 --note "…"
+학습(재발 방지)
+  lessons [--checklist] [--type design,copy] · lessons check · lessons find 낱말… · lessons layers
+  exemplar add <쪽번호> --why "…" [--version vN] [--kind praise|draft] [--slide sNN] · exemplar list
+effort(추론 깊이 — 정본 library/effort-policy.yaml)
+  effort <실행자|스킬|main> [--round N] [--items N] [--kind overflow|copy|design|logic] [--recur] · effort --table · effort --check
+환경
+  doctor [--live] · selftest [--live]`;
+
+export async function main(argv) {
+  const [cmd, ...rest] = argv;
+  const { pos, flags } = parseArgs(rest);
+  if (!cmd || cmd === 'help' || !COMMANDS[cmd]) {
+    console.log(HELP);
+    return cmd && cmd !== 'help' ? 1 : 0;
+  }
+  try {
+    return await COMMANDS[cmd](pos, flags);
+  } catch (e) {
+    console.error(`오류: ${e.message}`);
+    if (process.env.DECK_DEBUG) console.error(e.stack);
+    return 1;
+  }
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === fs.realpathSync(process.argv[1])) {
+  main(process.argv.slice(2)).then((code) => process.exit(code));
+}

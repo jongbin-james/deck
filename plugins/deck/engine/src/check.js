@@ -1,0 +1,369 @@
+// 기계 검사(deck check) — 사람·비평 에이전트가 보지 않아도 되는 것을 모두 여기서 판정한다.
+// ① 공식 validate.py ② 네이티브 차트(차트 XML·임베디드 xlsx·externalData, 값 = 스펙) · 도형 차트(그린 값 = 스펙, DV-14)
+// ③ PowerPoint 재저장 사본과 차트·계열 수 비교 ④ PowerPoint 실제 줄: 넘침·한글 어절 잘림
+// ⑤ PDF 서체 허용 목록 · XML에 b="1" 없음 ⑥ 차트 값 ↔ facts ⑦ 겹침·안전 영역
+// 글자 대비 비율은 검사하지 않는다(DESIGN.md DS-02)
+import { execFileSync } from 'node:child_process';
+import { slideCharts } from './patterns/index.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import JSZip from 'jszip';
+import { ROOT, loadTokens } from './tokens.js';
+import { loadSpec } from './spec.js';
+import { loadFacts } from './facts.js';
+import { midWordBreaks } from './measure.js';
+import { lineWidth } from './text.js';
+import { waterfallSeries, isShapeChart, chartFacts } from './charts.js';
+
+const PY = path.join(ROOT, '.venv/bin/python');
+const VALIDATE = path.join(ROOT, 'engine/vendor/anthropic-pptx/office/validate.py');
+
+const item = (id, title) => ({ id, title, status: 'PASS', details: [] });
+const fail = (r, msg) => {
+  r.status = 'FAIL';
+  r.details.push(msg);
+};
+const warn = (r, msg) => {
+  if (r.status === 'PASS') r.status = 'WARN';
+  r.details.push(msg);
+};
+
+async function zipOf(file) {
+  return JSZip.loadAsync(fs.readFileSync(file));
+}
+
+function chartStats(zipFiles) {
+  const charts = zipFiles.filter((n) => /^ppt\/charts\/chart\d+\.xml$/.test(n));
+  return charts;
+}
+
+async function countSeries(zip) {
+  let charts = 0;
+  let series = 0;
+  for (const n of Object.keys(zip.files)) {
+    if (!/^ppt\/charts\/chart\d+\.xml$/.test(n)) continue;
+    charts += 1;
+    const xml = await zip.file(n).async('string');
+    series += (xml.match(/<c:ser>/g) || []).length;
+  }
+  return { charts, series };
+}
+
+const ptValues = (part) => [...String(part).matchAll(/<c:pt idx="(\d+)">\s*<c:v>([^<]*)<\/c:v>/g)].map((m) => Number(m[2]));
+const between = (s, tag) => (s.split(`<c:${tag}>`)[1] || '').split(`</c:${tag}>`)[0];
+
+/** 차트 파트 → 계열별 값. 산점 · 버블은 계열 하나에 x · y(· 크기)가 들어 있어 스펙 계열 순서로 푼다 */
+function seriesValues(xml) {
+  const out = [];
+  for (const ser of xml.split('<c:ser>').slice(1)) {
+    if (ser.includes('<c:xVal>')) {
+      out.push(ptValues(between(ser, 'xVal')), ptValues(between(ser, 'yVal')));
+      if (ser.includes('<c:bubbleSize>')) out.push(ptValues(between(ser, 'bubbleSize')));
+      continue;
+    }
+    out.push(ptValues(between(ser, 'val')));
+  }
+  return out;
+}
+
+export async function check({ deckDir, outDir, specPath, qaDir }) {
+  specPath = specPath || path.join(deckDir, '03_spec', 'deck.yaml');
+  const pptx = path.join(outDir, 'deck.pptx');
+  const pdf = path.join(outDir, 'deck.pdf');
+  const rt = path.join(outDir, 'deck.roundtrip.pptx');
+  const layout = JSON.parse(fs.readFileSync(path.join(outDir, 'layout.json'), 'utf8'));
+  const sessionFile = path.join(outDir, 'session.json');
+  const session = fs.existsSync(sessionFile) ? JSON.parse(fs.readFileSync(sessionFile, 'utf8')) : null;
+  const { spec } = loadSpec(specPath);
+  const tokens = loadTokens({ deck: spec.deck });
+  const store = loadFacts(deckDir);
+  const zip = await zipOf(pptx);
+  const names = Object.keys(zip.files);
+  const results = [];
+
+  // ① validate.py
+  {
+    const r = item('validate', '공식 OOXML 검증(validate.py)');
+    if (!fs.existsSync(PY)) {
+      r.status = 'SKIP';
+      r.details.push('.venv 없음 — 공식 검증 건너뜀(선택 의존)');
+    } else try {
+      const out = execFileSync(PY, [VALIDATE, pptx], { encoding: 'utf8' });
+      if (!/PASSED/.test(out)) fail(r, out.trim());
+      else if (/Note:/.test(out)) warn(r, out.trim().split('\n')[0]);
+    } catch (e) {
+      fail(r, `${e.stdout || ''}${e.stderr || ''}`.trim().slice(0, 2000));
+    }
+    results.push(r);
+  }
+
+  // ② 네이티브 차트
+  {
+    const r = item('charts', '네이티브 차트(편집 가능)');
+    const charts = chartStats(names);
+    const specCharts = [];
+    for (const s of spec.slides) for (const c of slideCharts(s)) if (!isShapeChart(c.chart.type)) specCharts.push(c);
+    if (charts.length !== specCharts.length) fail(r, `차트 파트 ${charts.length}개 ≠ 스펙 차트 ${specCharts.length}개`);
+    // 도형 이름 → 차트 파트
+    const byName = new Map();
+    for (const n of names) {
+      const m = n.match(/^ppt\/slides\/(slide\d+)\.xml$/);
+      if (!m) continue;
+      const xml = await zip.file(n).async('string');
+      const rels = (await zip.file(`ppt/slides/_rels/${m[1]}.xml.rels`)?.async('string')) || '';
+      for (const f of xml.split('<p:graphicFrame>').slice(1)) {
+        const nm = f.match(/<p:cNvPr[^>]*\bname="([^"]*)"/);
+        const rid = f.match(/<c:chart[^>]*\br:id="([^"]+)"/);
+        if (!nm || !rid) continue;
+        const rel = rels.match(new RegExp(`Id="${rid[1]}"[^>]*Target="([^"]+)"`));
+        if (rel) byName.set(nm[1], rel[1].replace(/^\//, '').replace(/^\.\.\//, 'ppt/'));
+      }
+    }
+    for (const sc of specCharts) {
+      const part = byName.get(sc.id);
+      if (!part) {
+        fail(r, `${sc.id}: graphicFrame/차트 파트 없음`);
+        continue;
+      }
+      const xml = await zip.file(part).async('string');
+      if (!/<c:externalData r:id=/.test(xml)) fail(r, `${sc.id}: externalData 없음(데이터 편집 불가)`);
+      const crel = await zip.file(part.replace(/charts\/(chart\d+\.xml)$/, 'charts/_rels/$1.rels'))?.async('string');
+      if (!crel || !/embeddings\/[^"]+\.xlsx/.test(crel)) fail(r, `${sc.id}: 임베디드 xlsx 없음`);
+      const vals = seriesValues(xml);
+      const want = sc.chart.series.map((s) => s.values);
+      // combo는 막대 계열 다음 선 계열 순서로 기록된다
+      // waterfall은 스펙(사실 값)을 풀어 그린다: 기준(투명) · 합계 · 감소 · 증가(있을 때만)
+      const wf = sc.chart.type === 'waterfall' ? waterfallSeries(sc.chart) : null;
+      const ordered = sc.chart.type === 'combo'
+        ? [...sc.chart.series.filter((s) => !(s.axis === 'secondary' || s.kind === 'line')), ...sc.chart.series.filter((s) => s.axis === 'secondary' || s.kind === 'line')].map((s) => s.values)
+        : wf ? [wf.base, wf.totals, wf.down, ...(wf.hasUp ? [wf.up] : [])] : want;
+      if (JSON.stringify(vals) !== JSON.stringify(ordered)) fail(r, `${sc.id}: 차트 값이 스펙과 다름 ${JSON.stringify(vals)} ≠ ${JSON.stringify(ordered)}`);
+    }
+    if (!specCharts.length) r.status = 'SKIP';
+    results.push(r);
+  }
+
+  // ②-2 도형 차트(DV-14): 그린 값(layout.json의 plot) = 스펙 값, 차트 파트가 생기지 않았는지
+  {
+    const r = item('plots', '도형 차트 값 = 스펙(DV-14)');
+    const drawn = new Map();
+    for (const sl of layout.slides) for (const e of sl.elements) if (e.plot) drawn.set(e.plot.of, e.plot);
+    let n = 0;
+    for (const s of spec.slides) for (const c of slideCharts(s)) {
+      if (!isShapeChart(c.chart.type)) continue;
+      n += 1;
+      const got = drawn.get(c.id);
+      const want = chartFacts(c.chart).map((x) => x.values);
+      if (!got) fail(r, `${c.id}: 도형 차트를 그린 기록이 없음(layout.json plot)`);
+      else if (got.type !== c.chart.type) fail(r, `${c.id}: 그린 유형 ${got.type} ≠ 스펙 ${c.chart.type}`);
+      else if (JSON.stringify(got.values) !== JSON.stringify(want)) fail(r, `${c.id}: 그린 값 ${JSON.stringify(got.values)} ≠ 스펙 ${JSON.stringify(want)}`);
+    }
+    if (!n) r.status = 'SKIP';
+    else if (r.status === 'PASS') r.details.push(`도형 차트 ${n}개 값 = 스펙`);
+    results.push(r);
+  }
+
+  // ③ 재저장 비교
+  {
+    const r = item('roundtrip', 'PowerPoint 재저장 뒤 차트·계열 수');
+    if (session?.skipped) {
+      r.status = 'SKIP';
+      r.details.push('PowerPoint 연동 없음 — 재저장 비교 건너뜀');
+    } else if (!fs.existsSync(rt)) {
+      r.status = 'SKIP';
+      r.details.push('재저장 사본 없음 — deck pdf를 먼저 실행');
+    } else {
+      const a = await countSeries(zip);
+      const b = await countSeries(await zipOf(rt));
+      if (a.charts !== b.charts || a.series !== b.series) fail(r, `원본 차트 ${a.charts}·계열 ${a.series} ≠ 재저장 ${b.charts}·${b.series}(PowerPoint가 고치거나 버림)`);
+      else r.details.push(`차트 ${a.charts} · 계열 ${a.series} 동일`);
+    }
+    results.push(r);
+  }
+
+  // ④ 실제 줄
+  {
+    const r = item('lines', 'PowerPoint 실제 줄바꿈(넘침·어절 잘림)');
+    if (!session) {
+      r.status = 'SKIP';
+      r.details.push('session.json 없음 — deck pdf를 먼저 실행');
+    } else if (session.skipped) {
+      r.status = 'SKIP';
+      r.details.push('PowerPoint 연동 없음 — 넘침은 빌드의 엔진 줄 예측으로만 판정(DS-12)');
+    } else if (session.queried === false) {
+      r.status = 'SKIP';
+      r.details.push('줄 조회를 생략한 판(--no-query) — 최종 판정은 조회 세션으로 다시: deck pdf');
+      r.noQuery = true;
+    } else {
+      const actual = new Map(session.shapes.map((s) => [`${s.slide}:${s.name}`, s]));
+      let compared = 0;
+      for (const sl of layout.slides) {
+        for (const el of sl.elements) {
+          if (el.kind !== 'text') continue;
+          const a = actual.get(`${sl.n}:${el.id}`);
+          if (!a) continue;
+          compared += 1;
+          const predicted = el.predicted.reduce((n, p) => n + p.length, 0);
+          const original = el.text.join('\n');
+          const breaks = midWordBreaks(original, a.lines);
+          if (breaks.length) fail(r, `${el.id}: 한글 어절 중간 줄바꿈 ${breaks.map((b) => `「${b.before}|${b.after}」`).join(' ')}`);
+          if (el.role === 'title' && a.lineCount > 2) fail(r, `${el.id}: 제목 ${a.lineCount}줄(최대 2줄)`);
+          if (a.lineCount > predicted) {
+            const inset = el.inset ? el.inset[2] + el.inset[3] : 0;
+            const boxH = el.box[3] - inset;
+            if (a.height > boxH + 1) fail(r, `${el.id}: 실제 ${a.lineCount}줄·높이 ${a.height.toFixed(1)}pt > 상자 ${boxH.toFixed(1)}pt(예측 ${predicted}줄)`);
+            else warn(r, `${el.id}: 실제 ${a.lineCount}줄 > 예측 ${predicted}줄(상자 안)`);
+          }
+        }
+      }
+      r.details.unshift(`글상자 ${compared}개 비교`);
+    }
+    results.push(r);
+  }
+
+  // ⑤ 서체
+  {
+    const r = item('fonts', 'PDF 서체 허용 목록 · 가짜 굵게 없음');
+    const allowed = new Set();
+    for (const fam of Object.values(tokens.fonts.families)) for (const w of Object.values(fam.weights)) allowed.add(w.ps);
+    let out = null;
+    if (fs.existsSync(pdf)) {
+      try {
+        out = execFileSync('pdffonts', [pdf], { encoding: 'utf8' });
+      } catch {
+        r.details.push('pdffonts 없음 — PDF 서체 검사 건너뜀(선택: brew install poppler)');
+      }
+    }
+    if (out != null) {
+      const used = [...new Set(out.split('\n').slice(2).map((l) => l.split(/\s+/)[0]).filter(Boolean).map((n) => n.replace(/^[A-Z]{6}\+/, '')))];
+      const bad = used.filter((n) => !allowed.has(n));
+      if (bad.length) fail(r, `허용 밖 서체: ${bad.join(', ')} — 글꼴에 없는 글자(한자 등)이거나 서체 지정 누락`);
+      else r.details.push(`사용 서체: ${used.join(', ')}`);
+    } else if (!fs.existsSync(pdf)) {
+      if (session?.skipped) r.details.push('PowerPoint 연동 없음 — PDF 서체 검사 건너뜀');
+      else warn(r, 'PDF 없음 — deck pdf를 먼저 실행');
+    }
+    for (const n of names) {
+      if (!/^ppt\/(slides|charts)\/[^/]+\.xml$/.test(n)) continue;
+      const xml = await zip.file(n).async('string');
+      if (/<a:(rPr|defRPr)[^>]*\sb="1"/.test(xml)) fail(r, `${n}: 굵게(b="1") 속성 — 굵기는 서체 이름으로만(DESIGN.md §3.1)`);
+    }
+    results.push(r);
+  }
+
+  // ⑥ 차트 값 ↔ facts
+  {
+    const r = item('facts', '차트 값 ↔ facts.yaml');
+    let n = 0;
+    for (const s of spec.slides) {
+      for (const se of slideCharts(s).flatMap((c) => chartFacts(c.chart))) {
+        if (!se.fact) {
+          warn(r, `${s.id}: 「${se.name}」에 fact 연결 없음(DV-09)`);
+          continue;
+        }
+        const f = store.fact(se.fact);
+        if (!f) {
+          fail(r, `${s.id}: ${se.fact}가 facts.yaml에 없음`);
+          continue;
+        }
+        n += 1;
+        if (Array.isArray(f.value)) {
+          if (JSON.stringify(f.value) !== JSON.stringify(se.values)) fail(r, `${s.id}: 「${se.name}」 값 ${JSON.stringify(se.values)} ≠ ${se.fact} ${JSON.stringify(f.value)}`);
+        } else if (typeof f.value === 'number' && se.values.length && !se.values.includes(f.value)) { // 값 없이 출처만 단 항목(벤 집합 이름)은 존재만 본다
+          fail(r, `${s.id}: 「${se.name}」 값에 ${se.fact}(${f.value})가 없음`);
+        }
+      }
+    }
+    if (!n && r.status === 'PASS') r.status = 'SKIP';
+    results.push(r);
+  }
+
+  // ⑦ 겹침·안전 영역
+  {
+    const r = item('layout', '글상자 겹침 · 안전 영역');
+    const [W, H] = layout.canvas;
+    const mx = tokens.fm.grid['margin-x'];
+    for (const sl of layout.slides) {
+      const texts = sl.elements.filter((e) => e.kind === 'text');
+      for (const e of sl.elements) {
+        const [x, y, w, h] = e.box;
+        // 강조 칸 면(decor)은 칸 바깥으로 gap의 절반만큼 넓혀 글 줄을 맞춘다 — 여백 안으로 그만큼은 허용
+        const slack = e.decor ? (tokens.fm.panel?.gap ?? 0) / 2 : 0;
+        if (x < mx - slack - 1 || x + w > W - mx + slack + 1 || y < 0 || y + h > H) warn(r, `${sl.id} ${e.id}: 안전 영역 밖 [${e.box.join(', ')}]`);
+      }
+      for (let i = 0; i < texts.length; i++) {
+        for (let j = i + 1; j < texts.length; j++) {
+          const [ax, ay, aw, ah] = texts[i].content || texts[i].box;
+          const [bx, by, bw, bh] = texts[j].content || texts[j].box;
+          const ox = Math.min(ax + aw, bx + bw) - Math.max(ax, bx);
+          const oy = Math.min(ay + ah, by + bh) - Math.max(ay, by);
+          if (ox > 1 && oy > 1) fail(r, `${sl.id}: ${texts[i].id} ↔ ${texts[j].id} 겹침 ${ox.toFixed(0)}×${oy.toFixed(0)}pt`);
+        }
+      }
+    }
+    results.push(r);
+  }
+
+  // ⑦-2 글 간격(DS-35) — 나란한 글이 grid.text-gap보다 가까우면 실패
+  {
+    const r = item('layout', `글 간격 ${tokens.fm.grid['text-gap'] ?? 0}pt 이상(DS-35)`);
+    for (const g of textGaps(layout, tokens)) fail(r, `${g.slide}: ${g.a} ↔ ${g.b} ${g.gap < 0 ? `글자 겹침 ${-g.gap}` : `간격 ${g.gap}`}pt`);
+    results.push(r);
+  }
+
+  // 보고서
+  const ok = !results.some((x) => x.status === 'FAIL' || x.noQuery); // 줄 조회 생략 판은 최종 PASS가 될 수 없다
+  const md = [
+    `# 자동 검사 보고서`,
+    '',
+    `- 덱: ${layout.deck} · ${layout.slides.length}장 · ${layout.mode === 'present' ? '발표형' : '읽기형'}`,
+    `- 대상: ${path.relative(deckDir, outDir) || outDir}`,
+    `- 판정: **${ok ? 'PASS' : 'FAIL'}**`,
+    '',
+    '| 검사 | 결과 | 내용 |',
+    '|---|---|---|',
+    ...results.map((x) => `| ${x.title} | ${x.status} | ${x.details.slice(0, 3).join('<br>').replace(/\|/g, '\\|') || '-'} |`),
+    '',
+    ...results.filter((x) => x.details.length > 3).flatMap((x) => [`## ${x.title}`, '', ...x.details.map((d) => `- ${d}`), '']),
+  ].join('\n');
+  if (qaDir) {
+    fs.mkdirSync(qaDir, { recursive: true });
+    fs.writeFileSync(path.join(qaDir, 'auto-report.md'), md);
+    fs.writeFileSync(path.join(qaDir, 'auto-report.json'), JSON.stringify({ ok, results }, null, 1));
+  }
+  return { ok, results, md };
+}
+
+/**
+ * DS-35 — 같은 줄에 나란한 글이 grid.text-gap보다 가까운 쌍(겹침 포함).
+ * 상자가 아니라 글 범위(줄마다 잰 폭 · 정렬)로 본다 — 숫자 상자와 단위처럼 상자는 떨어져도 글자가 붙는 경우를 잡는다.
+ * 반환 [{ slide, a, b, gap }] (gap < 0이면 글자가 겹침)
+ */
+export function textGaps(layout, tokens) {
+  const min = tokens.fm.grid['text-gap'] ?? 0;
+  const out = [];
+  if (!min) return out;
+  for (const sl of layout.slides) {
+    const ext = [];
+    for (const e of sl.elements) {
+      if (e.kind !== 'text' || !e.predicted || !e.role) continue;
+      const [x, y, w, h] = e.content || e.box;
+      let tw = 0;
+      for (const p of e.predicted) for (const ln of p) tw = Math.max(tw, lineWidth(tokens, e.role, String(ln)));
+      tw = Math.min(tw, w);
+      if (tw <= 0) continue;
+      const x0 = e.align === 'center' ? x + (w - tw) / 2 : e.align === 'right' ? x + w - tw : x;
+      ext.push({ id: e.id, x0, x1: x0 + tw, y0: y, y1: y + h });
+    }
+    for (let i = 0; i < ext.length; i++) {
+      for (let j = i + 1; j < ext.length; j++) {
+        const a = ext[i], b = ext[j];
+        const oy = Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0);
+        if (oy <= 1) continue;
+        const gap = Math.max(a.x0, b.x0) - Math.min(a.x1, b.x1);
+        if (gap < min - 0.05) out.push({ slide: sl.id, a: a.id, b: b.id, gap: Math.round(gap * 10) / 10 });
+      }
+    }
+  }
+  return out;
+}

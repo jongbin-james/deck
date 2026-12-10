@@ -1,0 +1,220 @@
+// DESIGN.md 앞머리 → 엔진 토큰. 엔진이 쓰는 디자인 값은 모두 여기서 나온다(코드에 하드코딩 금지).
+// 덱별로 바꿀 수 있는 것은 강조색(deck.accent · 옅은 면 deck.accentSoft)과 제목 서체(deck.fonts.display)뿐이다.
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import * as yaml from 'js-yaml';
+
+export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+/** 플러그인으로 설치된 엔진인가(배포판). 플러그인 폴더는 업데이트 때 통째로 바뀌므로 덱은 사용자 프로젝트에 쓴다 */
+export const IS_PLUGIN = fs.existsSync(path.join(ROOT, '.claude-plugin', 'plugin.json'));
+
+/** 현재 폴더에서 위로 올라가며 decks/ 또는 deck.config.yaml이 있는 폴더 — 없으면 현재 폴더 */
+function findProject(start) {
+  for (let d = path.resolve(start); ; d = path.dirname(d)) {
+    if (fs.existsSync(path.join(d, 'deck.config.yaml')) || fs.existsSync(path.join(d, 'decks'))) return d;
+    if (path.dirname(d) === d) return path.resolve(start);
+  }
+}
+
+/**
+ * 덱과 설정(deck.config.yaml)이 있는 사용자 프로젝트.
+ * DECK_PROJECT → CLAUDE_PROJECT_DIR(훅) → 플러그인이면 현재 폴더 기준(Bash 도구에는 CLAUDE_PROJECT_DIR가 없다) → 개발용 하네스는 ROOT
+ */
+export const PROJECT = process.env.DECK_PROJECT || process.env.CLAUDE_PROJECT_DIR || (IS_PLUGIN ? findProject(process.cwd()) : ROOT);
+/** 디자인 정본 — 사용자 프로젝트에 deck-design.md가 있으면 그것(배포판에서 회사 디자인으로 바꿀 때), 없으면 기본 DESIGN.md */
+export const DESIGN_PATH = process.env.DECK_DESIGN || [path.join(PROJECT, 'deck-design.md')].find((p) => PROJECT !== ROOT && fs.existsSync(p)) || path.join(ROOT, 'DESIGN.md');
+
+const HEX = /^[0-9A-Fa-f]{6}$/;
+const REQUIRED = ['canvas', 'colors', 'fonts', 'type', 'weights', 'spacing', 'grid', 'radius', 'stroke', 'chart', 'diagram', 'table', 'icon', 'emphasis', 'card'];
+const ROLES = ['number', 'cover', 'title', 'lead', 'body', 'caption', 'source'];
+
+export function readFrontmatter(text) {
+  const m = String(text).match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n/);
+  if (!m) throw new Error('DESIGN.md 맨 앞에 --- 로 둘러싼 앞머리가 없습니다');
+  return yaml.load(m[1]);
+}
+
+export function normHex(v) {
+  const s = String(v ?? '').replace(/^#/, '');
+  if (!HEX.test(s)) throw new Error(`색은 6자리 hex여야 합니다: ${v}`);
+  return s.toUpperCase();
+}
+
+/** 두 색을 섞는다: t = a의 비율(0–1) */
+export function mixHex(a, b, t) {
+  const ch = (h, i) => parseInt(h.slice(i, i + 2), 16);
+  return [0, 2, 4].map((i) => Math.round(ch(a, i) * t + ch(b, i) * (1 - t)).toString(16).padStart(2, '0')).join('').toUpperCase();
+}
+
+export class Tokens {
+  constructor(fm, { mode, colors, fonts }) {
+    this.fm = fm;
+    this.mode = mode;
+    this.colors = colors;
+    this.fonts = fonts;
+  }
+
+  /** 토큰 이름 또는 6자리 hex → hex */
+  color(c) {
+    if (c == null) throw new Error('색이 비어 있습니다');
+    const s = String(c).replace(/^#/, '');
+    if (HEX.test(s)) return s.toUpperCase();
+    if (!(s in this.colors)) throw new Error(`DESIGN.md에 없는 색 토큰: ${c}`);
+    return this.colors[s];
+  }
+
+  /** 서체 칸(text|display)과 굵기 → { ooxml, ps, family } */
+  face(slot, weight) {
+    const id = this.fonts[slot];
+    const fam = this.fonts.families[id];
+    if (!fam) throw new Error(`fonts.families에 없는 서체: ${id}`);
+    const w = fam.weights[weight] || fam.weights[String(weight)];
+    if (!w) throw new Error(`${fam.label || id}에 ${weight} 굵기가 등록돼 있지 않습니다(등록: ${Object.keys(fam.weights).join(', ')})`);
+    return { ooxml: w.ooxml, ps: w.ps, family: id };
+  }
+
+  /** 글자 역할 → 크기·굵기·행간·색·자간과 서체 */
+  style(role, overrides = {}) {
+    const t = this.fm.type[role];
+    if (!t) throw new Error(`DESIGN.md type에 없는 역할: ${role}`);
+    const size = typeof t.size === 'object' ? t.size[this.mode] : t.size;
+    const weight = overrides.weight ?? t.weight;
+    if (!this.fm.weights.allowed.includes(Number(weight))) throw new Error(`허용되지 않은 굵기 ${weight}(허용: ${this.fm.weights.allowed.join('·')})`);
+    const face = this.face(t.font, weight);
+    // 본문 색 글을 굵기 600(이름 · 핵심 문장 · 강조 행)으로 쓰면 한 단계 짙게(emphasis.strong-ink) — 굵기와 짙기는 함께 간다(DS-16)
+    const strongInk = this.fm.emphasis['strong-ink'];
+    const base = strongInk && t.color === this.fm.type.body.color && Number(weight) >= this.fm.weights.strong ? strongInk : t.color;
+    return {
+      role,
+      size,
+      weight: Number(weight),
+      leading: overrides.leading ?? t.leading,
+      lineSpacing: Math.round(size * (overrides.leading ?? t.leading) * 100) / 100,
+      color: this.color(overrides.color ?? base),
+      tracking: t.tracking || 0,
+      slot: t.font,
+      face: face.ooxml,
+      ps: face.ps,
+    };
+  }
+
+  /** 아이콘(Lucide) → { size, stroke, gap, color } — size·stroke는 pt, 모드별 값 */
+  icon() {
+    const t = this.fm.icon;
+    const pick = (v) => (typeof v === 'object' ? v[this.mode] : v);
+    if (t.set !== 'lucide') throw new Error(`아이콘 세트는 lucide만 지원합니다(DESIGN.md icon.set: ${t.set})`);
+    return { size: pick(t.size), stroke: pick(t.stroke), gap: pick(t.gap), color: t.color };
+  }
+
+  /** 카드 토큰 → { fill, highlightFill, softFill, pad, gap, stack, listGap, sectionGap } — pad는 모드별 값 */
+  card() {
+    const t = this.fm.card;
+    const pick = (v) => (typeof v === 'object' ? v[this.mode] : v);
+    return {
+      fill: t.fill, highlightFill: t['highlight-fill'], softFill: t['soft-fill'],
+      pad: pick(t.pad), gap: pick(t.gap), stack: pick(t.stack), listGap: pick(t['list-gap']), sectionGap: pick(t['section-gap']),
+    };
+  }
+
+  /** 도식 토큰(§6) → { nodeFill, highlightFill, line, axis, nodePad } — nodePad는 모드별 값 */
+  diagram() {
+    const t = this.fm.diagram;
+    const pick = (v) => (typeof v === 'object' ? v[this.mode] : v);
+    return { nodeFill: t['node-fill'], highlightFill: t['highlight-fill'], line: t.line, axis: t.axis, nodePad: pick(t['node-pad']) };
+  }
+
+  /** 도형 차트 토큰(DV-14) → { fill, highlight, track, link, linkHighlight, target, gap, band, node, labelPad } — band는 모드별 값 */
+  plot() {
+    const t = this.fm.plot;
+    if (!t) throw new Error('DESIGN.md 앞머리에 plot 칸(도형 차트 토큰)이 없습니다');
+    const pick = (v) => (typeof v === 'object' ? v[this.mode] : v);
+    // 섞은 색 { color, mix } = 그 색 mix + 바탕(1 − mix). 강조색이 무채색이어도 맥락 흐름과 구분되게
+    const mixed = (v) => (v && typeof v === 'object' ? mixHex(this.color(v.color), this.color('bg'), v.mix) : v);
+    return {
+      fill: t.fill, highlight: t.highlight, track: t.track, link: t.link, linkHighlight: mixed(t['link-highlight']), target: t.target,
+      gap: t.gap, band: pick(t.band), node: t.node, labelPad: t['label-pad'],
+    };
+  }
+
+  /** 테마 major(제목) / minor(본문) 서체 이름 */
+  themeFonts() {
+    return { major: this.face('display', 600).ooxml, minor: this.face('text', 400).ooxml };
+  }
+
+  /** apply_theme.js에 넘길 12색 — lt1(배경 1)은 흰 면(surface), lt2(배경 2)는 연회색 바탕(bg) */
+  themeColors(name) {
+    const c = (k) => this.color(k);
+    return {
+      name,
+      colors: {
+        dk1: c('ink'), lt1: c('surface'), dk2: c('ink-2'), lt2: c('bg'),
+        accent1: c('accent'), accent2: c('chart-context'), accent3: c('chart-context-2'), accent4: c('ink-2'),
+        accent5: c('line'), accent6: c('ink'), hlink: c('ink'), folHlink: c('ink-2'),
+      },
+    };
+  }
+}
+
+/**
+ * DESIGN.md를 읽어 토큰을 만든다.
+ * deck = deck.yaml의 deck 칸: { mode: present|read, accent, fonts: { display, families } }
+ */
+const DENSITY_GROUPS = ['grid', 'card', 'diagram', 'table', 'chart', 'kpi', 'panel', 'image', 'gantt'];
+const SIZE_GROUPS = ['canvas', ...DENSITY_GROUPS];
+export const SIZES = ['16x9', '4x3', 'a4'];
+
+/** 객체는 칸별로 합치고, 값 · 배열은 바꾼다(모드별 { present, read }도 칸별로) */
+export function deepMerge(base, over) {
+  if (over == null || typeof over !== 'object' || Array.isArray(over)) return over;
+  const out = base && typeof base === 'object' && !Array.isArray(base) ? { ...base } : {};
+  for (const [k, v] of Object.entries(over)) out[k] = deepMerge(out[k], v);
+  return out;
+}
+
+export function loadTokens({ designPath = DESIGN_PATH, deck = {} } = {}) {
+  let fm = readFrontmatter(fs.readFileSync(designPath, 'utf8'));
+  const mode = deck.mode || 'read';
+  if (!['present', 'read'].includes(mode)) throw new Error(`mode는 present 또는 read: ${mode}`);
+  // 조밀 모드(DESIGN.md §4.2) — read에서만. 덮어쓰기는 허용 묶음만(색 · 서체 · 글자 크기는 두 모드가 같다)
+  const density = deck.density || 'standard';
+  if (!['standard', 'dense'].includes(density)) throw new Error(`density는 standard 또는 dense: ${density}`);
+  const merge = (over, groups, where) => {
+    const bad = Object.keys(over || {}).filter((k) => !groups.includes(k));
+    if (bad.length) throw new Error(`DESIGN.md ${where}는 ${groups.join('·')}만 덮어씁니다: ${bad.join(', ')}`);
+    fm = { ...fm };
+    for (const [k, v] of Object.entries(over || {})) fm[k] = deepMerge(fm[k], v);
+  };
+  if (density === 'dense') {
+    if (mode !== 'read') throw new Error('조밀 모드(density: dense)는 read 모드에서만 씁니다');
+    merge(fm.density?.dense, DENSITY_GROUPS, 'density.dense');
+  }
+  // 슬라이드 크기(DESIGN.md sizes) — 16x9가 기본값. 다른 크기는 묶음을 덮어쓰고, 조밀 모드면 그 크기의 dense를 한 번 더
+  const size = deck.size || '16x9';
+  if (!SIZES.includes(size)) throw new Error(`size는 ${SIZES.join(' · ')} 가운데 하나: ${size}`);
+  const sz = fm.sizes?.[size] || {};
+  const { layout = null, dense: sizeDense, ...sizeOver } = sz;
+  merge(sizeOver, SIZE_GROUPS, `sizes.${size}`);
+  if (density === 'dense' && sizeDense) merge(sizeDense, DENSITY_GROUPS, `sizes.${size}.dense`);
+  for (const k of REQUIRED) if (!fm[k]) throw new Error(`DESIGN.md 앞머리에 ${k} 칸이 없습니다`);
+  for (const r of ROLES) if (!fm.type[r]) throw new Error(`DESIGN.md type에 ${r} 역할이 없습니다`);
+  const colors = {};
+  for (const [k, v] of Object.entries(fm.colors)) colors[k] = normHex(v);
+  if (deck.accent) colors.accent = normHex(deck.accent);
+  // 옅은 강조 면: 덱이 주면 그 값(Tailwind 50–100 단계), 아니면 강조색을 흰 면(surface)에 섞는다 — 연회색 바탕에 섞으면 탁해진다
+  colors['accent-soft'] = deck.accentSoft ? normHex(deck.accentSoft) : mixHex(colors.accent, colors.surface, fm.emphasis['soft-mix']);
+  const fonts = structuredClone(fm.fonts);
+  if (deck.fonts?.families) Object.assign(fonts.families, deck.fonts.families);
+  if (deck.fonts?.display) {
+    const id = deck.fonts.display;
+    const found = Object.entries(fonts.families).find(([k, f]) => k === id || f.label === id);
+    if (!found) throw new Error(`제목 서체 ${id}가 fonts.families에 없습니다. DESIGN.md §3.4 절차로 등록하세요.`);
+    fonts.display = found[0];
+  }
+  const t = new Tokens(fm, { mode, colors, fonts });
+  t.density = density;
+  t.size = size;
+  t.layout = layout; // pptxgenjs 내장 크기 이름 — 없으면 render가 canvas로 정의
+  t.citations = deck.citations === 'chapter' ? 'chapter' : 'number'; // 출처 위첨자 번호 모양(「2-13」 · 「1」) — 줄 예측의 위첨자 폭
+  return t;
+}

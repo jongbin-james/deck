@@ -1,0 +1,133 @@
+// 표 스펙 → 네이티브 PowerPoint 표(편집 가능). DESIGN.md §7:
+// 머리 행 = caption·500·ink-2 + 아래 1pt ink 선 / 행 사이 = 0.5pt line-soft / 세로선·줄무늬·채운 머리 없음
+// 글자는 왼쪽, 숫자는 오른쪽. 행 높이는 측정해서 고정한다(PowerPoint가 줄이지 않도록).
+// 강조(DV-23): 강조 행 = 600 + 옅은 강조 면(accent-soft) · 강조 열(columns[].highlight) = 머리와 값을 강조색 600으로
+import { layoutText, plainText } from './text.js';
+
+const IN = (pt) => Math.round((pt / 72) * 10000) / 10000;
+// 숫자 칸: 부호 · 숫자 · 단위(선택) · 각주 표시 *(선택). DV-22 — 숫자 열은 오른쪽
+const NUMERIC = /^[−+\-]?[\d.,]+\s*(%p?|배|x|조|억|만|천|원|명|곳|건|개|년|개월|일|시간|회|박스|평|대|톤|분|h|km|kg|PLT|EA|SKU|P\/L)?(\s*(원|달러|건|명|EA|PLT))?\**$/;
+// 빈 값 자리표(「-」 「–」 「—」)는 열 정렬 판정에서 뺀다 — 숫자 열에 섞여도 왼쪽으로 갈리지 않게
+const PLACEHOLDER = /^[-–—]$/;
+
+export function isNumericCell(v) {
+  if (typeof v === 'number') return true;
+  return NUMERIC.test(plainText(String(v ?? '')).trim());
+}
+
+export function isPlaceholderCell(v) {
+  return typeof v === 'string' && PLACEHOLDER.test(plainText(v).trim());
+}
+
+export function formatCell(v) {
+  if (typeof v === 'number') return v.toLocaleString('ko-KR', { maximumFractionDigits: 2 });
+  return String(v ?? '');
+}
+
+/**
+ * spec = { columns: [{label, align?, width?}], rows: [[...] | {cells:[...], strong?}] }
+ * box = { x, y, w } (pt)
+ * 반환: { rows(pptxgenjs), options, height, rowHeights, issues[], refs[] (각주 사실 ID) }
+ */
+export function tableArgs(tokens, spec, box, id) {
+  const head = tokens.style('caption', { weight: tokens.fm.weights.label });
+  const cellRole = tokens.fm.table['cell-role'] || 'body';
+  const cellLead = tokens.fm.table['cell-leading'] ?? undefined;
+  const body = tokens.style(cellRole, { leading: cellLead });
+  const pad = tokens.fm.table['cell-pad'][tokens.mode]; // 셀 위아래 여백(pt)
+  const gap = tokens.fm.table['col-gap']; // 열 사이 여백(pt)
+  const cols = spec.columns || [];
+  const issues = [];
+  const refs = [];
+  const maxR = tokens.fm.table['max-rows'];
+  const maxC = tokens.fm.table['max-cols'];
+  const rowsIn = (spec.rows || []).map((r) => (Array.isArray(r) ? { cells: r } : r));
+  if (rowsIn.length > maxR) issues.push(`표 ${rowsIn.length}행 > ${maxR}행(DV-24)`);
+  if (cols.length > maxC) issues.push(`표 ${cols.length}열 > ${maxC}열(DV-24)`);
+  const weights = cols.map((c) => c.width || 1);
+  const sum = weights.reduce((a, b) => a + b, 0);
+  const colW = weights.map((w) => (box.w * w) / sum);
+  const filled = (ci) => rowsIn.map((r) => r.cells[ci]).filter((v) => v !== '' && v != null && !isPlaceholderCell(v));
+  const aligns = cols.map((c, ci) => c.align || (filled(ci).length && filled(ci).every((v) => isNumericCell(v)) ? 'right' : 'left'));
+  const ink = tokens.color(tokens.fm.table['head-rule']);
+  const rowRule = tokens.color(tokens.fm.table['row-rule']);
+  const none = { type: 'none' };
+  const hiCols = cols.map((c) => !!c.highlight);
+  if (hiCols.filter(Boolean).length > 1) issues.push('강조 열은 하나만(DV-23)');
+  if (rowsIn.filter((r) => r.strong).length > 1) issues.push('강조 행은 하나만(DV-23)');
+  const soft = tokens.color(tokens.fm.card['soft-fill']);
+  const rule = (pt, color) => ({ type: 'solid', pt, color });
+
+  // 열 사이 간격을 양쪽 셀이 반씩 나눠 가진다. 첫 열 왼쪽·끝 열 오른쪽은 0.
+  // 오른쪽 정렬 열 바로 뒤에 왼쪽 정렬 열이 오면 글자가 맞붙으므로 그 경계만 두 배(DV-22).
+  const boundary = (ci) => (aligns[ci] === 'right' && aligns[ci + 1] === 'left' ? 2 * gap : gap); // ci | ci+1 사이
+  const cellPad = (ci) => [ci === 0 ? 0 : boundary(ci - 1) / 2, ci === cols.length - 1 ? 0 : boundary(ci) / 2];
+
+  const measure = (text, style, w, ci, align) => {
+    const [l, r] = cellPad(ci, align);
+    const lay = layoutText(tokens, { role: style.role, weight: style.weight, color: style.color, paras: [text], w: Math.max(8, w - l - r) });
+    if (lay.missing.length) issues.push(`글꼴에 없는 글자 ${lay.missing.join(' ')} — 다른 표기로 바꾸세요(AT-22)`);
+    return lay;
+  };
+
+  const rows = [];
+  const rowHeights = [];
+  // 머리 행
+  {
+    let h = 0;
+    const cells = cols.map((c, ci) => {
+      const hs = hiCols[ci] ? tokens.style('caption', { weight: tokens.fm.weights.strong, color: 'accent' }) : head;
+      const lay = measure(plainText(c.label), hs, colW[ci], ci, aligns[ci]); // 표 칸은 위첨자를 그리지 않는다(단위 줄로 모음) — 잴 때도 뺀다
+      h = Math.max(h, lay.height);
+      const [l, r] = cellPad(ci, aligns[ci]);
+      return {
+        text: plainText(c.label),
+        options: {
+          fontFace: hs.face, fontSize: hs.size, color: hs.color, align: aligns[ci], valign: 'bottom', lang: 'ko-KR',
+          margin: [IN(pad), IN(r), IN(pad), IN(l)],
+          border: [none, none, rule(tokens.fm.stroke.rule, ink), none],
+          lineSpacing: head.lineSpacing,
+        },
+      };
+    });
+    rows.push(cells);
+    rowHeights.push(h + pad * 2);
+  }
+  // 본문 행
+  rowsIn.forEach((r, ri) => {
+    const rowStyle = r.strong ? tokens.style(cellRole, { weight: tokens.fm.weights.strong, leading: cellLead }) : body;
+    const hiStyle = tokens.style(cellRole, { weight: tokens.fm.weights.strong, color: 'accent', leading: cellLead });
+    let h = 0;
+    const cells = cols.map((_, ci) => {
+      const style = hiCols[ci] ? hiStyle : rowStyle;
+      const raw = formatCell(r.cells[ci]);
+      const m = raw.match(/\[\^([A-Za-z0-9_-]+)\]/g);
+      if (m) refs.push(...m.map((x) => x.slice(2, -1)));
+      const lay = measure(plainText(raw), style, colW[ci], ci, aligns[ci]);
+      h = Math.max(h, lay.height);
+      const [l, rr] = cellPad(ci, aligns[ci]);
+      return {
+        text: plainText(raw),
+        options: {
+          fontFace: style.face, fontSize: style.size, color: style.color, align: aligns[ci], valign: 'middle', lang: 'ko-KR',
+          margin: [IN(pad), IN(rr), IN(pad), IN(l)],
+          border: [none, none, rule(tokens.fm.stroke.hairline, rowRule), none],
+          lineSpacing: style.lineSpacing,
+          ...(r.strong ? { fill: { color: soft } } : {}),
+        },
+      };
+    });
+    rows.push(cells);
+    rowHeights.push(h + pad * 2);
+  });
+  const height = rowHeights.reduce((a, b) => a + b, 0);
+  return {
+    rows,
+    options: { x: IN(box.x), y: IN(box.y), w: IN(box.w), colW: colW.map(IN), rowH: rowHeights.map(IN), autoPage: false, objectName: id },
+    height,
+    rowHeights,
+    colW,
+    issues,
+    refs,
+  };
+}

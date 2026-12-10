@@ -1,0 +1,469 @@
+// 진행 상태 기계 — 5단계 · 사용자 확인 2번(목차 · 시안). progress.json은 이 모듈로만 바꾼다(훅이 직접 수정을 막음).
+// done N: 기계 조건 검사 + 사람 조건은 --confirm "사유". 확인 단계는 승인한 산출물의 해시를 남기고,
+// 뒤 단계를 끝낼 때 해시가 달라졌으면(승인 뒤 수정) 다시 승인을 요구한다.
+// profile — lite(배포판 기본) · lab(개발용: 평가자 · 학습 고리 조건이 더해짐). 정본은 프로젝트의 deck.config.yaml
+// 판 — 04_out/work(작업본, render가 덮어씀) · 04_out/vN(사용자에게 보여 준 판, snapshot이 고정)
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import * as yaml from 'js-yaml';
+import { PROJECT, ROOT, readFrontmatter } from './tokens.js';
+
+export const SCHEMA = 2;
+export const WORK = 'work';
+export const STAGES = [
+  { id: 1, name: '착수', gate: null, owner: '메인 · deck-intake(입력 화면 또는 선택 창)', lab: '' },
+  { id: 2, name: '리서치', gate: null, owner: '메인 · researcher(보강 · 전면일 때)', lab: '' },
+  { id: 3, name: '목차', gate: '목차', owner: '메인 · deck-storyline', lab: 'story-critic · fact-checker' },
+  { id: 4, name: '시안', gate: '시안', owner: 'slide-composer → render → snapshot', lab: 'design-critic' },
+  { id: 5, name: '수정·마무리', gate: null, owner: '메인 · deck-feedback', lab: '학습 고리 · 디자인 기록' },
+];
+export const RESEARCH = ['none', 'augment', 'full'];
+export const SIZES = ['16x9', '4x3', 'a4'];
+
+const today = () => new Date().toISOString().slice(0, 10);
+const now = () => new Date().toISOString().slice(0, 16).replace('T', ' ');
+const sha = (files) => {
+  const h = crypto.createHash('sha256');
+  for (const f of files) h.update(fs.existsSync(f) ? fs.readFileSync(f) : Buffer.from(`missing:${f}`));
+  return h.digest('hex').slice(0, 16);
+};
+const p = (deck, ...parts) => path.join(deck, ...parts);
+const exists = (f) => fs.existsSync(f);
+const read = (f) => (exists(f) ? fs.readFileSync(f, 'utf8') : '');
+
+/** lite | lab — 환경변수 DECK_PROFILE이 이기고, 없으면 프로젝트의 deck.config.yaml, 없으면 lite */
+export function profile() {
+  if (['lite', 'lab'].includes(process.env.DECK_PROFILE)) return process.env.DECK_PROFILE;
+  try {
+    const c = yaml.load(read(path.join(PROJECT, 'deck.config.yaml'))) || {};
+    return c.profile === 'lab' ? 'lab' : 'lite';
+  } catch {
+    return 'lite';
+  }
+}
+const isLab = () => profile() === 'lab';
+
+/** 사용자에게 보여 준 판(v1, v2 …)을 차례로 */
+export function snapshots(deck) {
+  const out = p(deck, '04_out');
+  if (!exists(out)) return [];
+  return fs.readdirSync(out).filter((d) => /^v\d+$/.test(d)).sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
+}
+export function latestSnapshot(deck) {
+  const vs = snapshots(deck);
+  return vs.length ? vs[vs.length - 1] : null;
+}
+const mtime = (f) => (exists(f) ? fs.statSync(f).mtimeMs : 0);
+
+function brief(deck) {
+  try {
+    return readFrontmatter(read(p(deck, 'brief.md'))) || {};
+  } catch {
+    return null;
+  }
+}
+export function researchOf(deck) {
+  const r = String(brief(deck)?.research || '').trim();
+  return RESEARCH.includes(r) ? r : 'none';
+}
+
+/** 확인 단계마다 승인 대상 파일 */
+export function gateFiles(deck, gate) {
+  if (gate === '목차') return [p(deck, '02_story', 'storyline.md'), p(deck, '01_research', 'facts.yaml')];
+  if (gate === '시안') {
+    const v = latestSnapshot(deck);
+    return v ? [p(deck, '04_out', v, 'deck.pptx')] : [p(deck, '04_out', 'missing')];
+  }
+  return [];
+}
+
+function feedbackItems(deck) {
+  const f = p(deck, '05_qa', 'feedback.jsonl');
+  if (!exists(f)) return [];
+  const items = new Map();
+  for (const line of read(f).split('\n')) {
+    if (!line.trim()) continue;
+    const ev = JSON.parse(line);
+    if (ev.op === 'add') items.set(ev.id, { ...ev, status: '열림' });
+    else if (ev.op === 'close' && items.has(ev.id)) Object.assign(items.get(ev.id), { status: '닫힘', resolution: ev.note, closed_at: ev.at, lesson: ev.lesson || null, once: ev.once || null });
+    else if (ev.op === 'reject' && items.has(ev.id)) Object.assign(items.get(ev.id), { status: '반려', resolution: ev.note, closed_at: ev.at });
+  }
+  return [...items.values()];
+}
+
+/**
+ * 단계별 완료 조건. 반환: [[설명, true|false|null(사람 확인)]]
+ * lab 조건은 설명 앞에 「[lab]」을 붙인다(stagesTable이 둘을 나눠 보임).
+ */
+export function checks(deck, n, { lab = isLab() } = {}) {
+  const rows = [];
+  const add = (desc, ok) => rows.push([desc, ok]);
+  const addLab = (desc, ok) => lab && rows.push([`[lab] ${desc}`, ok]);
+  if (n === 1) {
+    const parsed = brief(deck);
+    const b = parsed || {};
+    add('brief.md 앞머리를 읽을 수 있음', !!parsed);
+    for (const k of ['title', 'purpose', 'mode', 'size', 'length', 'research']) add(`brief.${k} 채움`, !!String(b[k] ?? '').trim());
+    add('brief.mode는 present 또는 read', ['present', 'read'].includes(b.mode));
+    add(`brief.size는 ${SIZES.join('|')}`, SIZES.includes(String(b.size)));
+    add(`brief.research는 ${RESEARCH.join('|')}`, RESEARCH.includes(String(b.research)));
+    add('brief.confidential_terms 칸 있음(없으면 [])', Array.isArray(b.confidential_terms));
+    const acc = b.brand?.accent;
+    add('brief.brand.accent는 비우거나 6자리 hex', !!parsed && (!acc || /^#?[0-9A-Fa-f]{6}$/.test(String(acc))));
+  }
+  if (n === 2) {
+    const research = researchOf(deck);
+    const fx = p(deck, '01_research', 'facts.yaml');
+    if (research !== 'none') {
+      const qs = read(p(deck, '01_research', 'questions.md'));
+      add('questions.md에 질문 1개 이상(리서치를 고른 덱)', (qs.match(/^\|\s*Q\d+/gm) || []).length >= 1);
+    }
+    add('facts.yaml 있음(받은 자료만이면 메인이 정리 · 숫자가 없으면 빈 목록)', exists(fx));
+    add('sources.yaml 있음', exists(p(deck, '01_research', 'sources.yaml')));
+    const r = exists(fx) ? factsCheck(deck) : { errors: ['facts.yaml 없음'], facts: 0 };
+    add(`facts check 통과${r.errors.length ? ` — ${r.errors.slice(0, 3).join(' / ')}` : ''}`, exists(fx) && r.errors.length === 0 && (research === 'none' || r.facts > 0));
+  }
+  if (n === 3) {
+    const st = read(p(deck, '02_story', 'storyline.md'));
+    add('storyline.md에 장 3개 이상(### sNN)', (st.match(/^###\s+s\d{2}/gm) || []).length >= 3);
+    const ids = [...new Set(st.match(/F-\d+[a-z]?/g) || [])];
+    const known = new Set(loadFactList(deck).map((f) => String(f.id)));
+    const missing = ids.filter((i) => !known.has(i));
+    add(`스토리라인이 인용한 사실이 모두 facts.yaml에 있음${missing.length ? ` — 없음: ${missing.join(', ')}` : ''}`, missing.length === 0);
+    const crit = read(p(deck, '02_story', 'story-critique.md'));
+    addLab('story-critique.md 있음(story-critic 결과)', !!crit.trim());
+    addLab('story-critique 마지막 줄이 「전 축 PASS」이거나 남은 FAIL을 목차 확인에서 알림', /전 축 PASS\s*$/.test(crit.trim()) ? true : null);
+    if (ids.length) addLab('factcheck.md 마지막 줄이 「FAIL 0」', /FAIL 0\s*$/.test(read(p(deck, '02_story', 'factcheck.md')).trim()));
+    add('목차 확인 — 사용자가 목차(제목 목록 · 핵심 수치)를 승인함', null);
+  }
+  if (n === 4) {
+    const spec = p(deck, '03_spec', 'deck.yaml');
+    add('03_spec/deck.yaml 있음', exists(spec));
+    const work = p(deck, '04_out', WORK);
+    const pptx = p(work, 'deck.pptx');
+    add('작업본 deck.pptx가 deck.yaml보다 새것(deck render)', exists(pptx) && exists(spec) && mtime(pptx) >= mtime(spec));
+    let issues = null;
+    try {
+      issues = JSON.parse(read(p(work, 'issues.json')));
+    } catch {}
+    const errs = (issues || []).filter((i) => i.level === 'error');
+    add(`빌드 오류 0${errs.length ? ` — ${errs.length}건` : ''}`, !!issues && errs.length === 0);
+    let auto = null;
+    try {
+      auto = JSON.parse(read(p(deck, '05_qa', WORK, 'auto-report.json')));
+    } catch {}
+    add('작업본 deck check PASS', !!auto && auto.ok === true);
+    const lint = lintDeck ? lintDeck(deck) : null;
+    if (lint) add(`deck lint 오류 0${lint.errors ? ` — ${lint.errors}건` : ''}`, lint.errors === 0);
+    // 시각 중심(DESIGN.md §4.1): 본문 아래가 크게 빈 장 · 표만 있는 장이 남으면 완료가 아니다
+    const empty = (issues || []).filter((i) => i.rule === 'DS-41').map((i) => i.slide);
+    add(`본문 아래가 크게 빈 장 없음(DS-41)${empty.length ? ` — ${empty.join(', ')}` : ''}`, !!issues && empty.length === 0);
+    if (lint) {
+      const tableOnly = lint.results.flatMap((r) => r.items).filter((i) => i.rule === 'DS-40').map((i) => i.where);
+      add(`표만 있는 장 없음(DS-40)${tableOnly.length ? ` — ${tableOnly.join(', ')}` : ''}`, tableOnly.length === 0);
+    }
+    const v = latestSnapshot(deck);
+    add(`작업본을 판으로 고정함(deck snapshot)${v ? ` — ${v}` : ''}`, !!v && exists(pptx) && sha([p(deck, '04_out', v, 'deck.pptx')]) === sha([pptx]));
+    const crit = v ? read(p(deck, '05_qa', v, 'critique.md')) : '';
+    addLab(`05_qa/${v || 'vN'}/critique.md 있음(design-critic 결과)`, !!crit);
+    addLab('critique 마지막 줄이 「전 축 PASS」이거나 남은 FAIL을 시안 확인에서 알림', /전 축 PASS\s*$/.test(crit.trim()) ? true : null);
+    add('시안 확인 — 사용자가 시안을 승인함', null);
+  }
+  if (n === 5) {
+    const items = feedbackItems(deck);
+    const open = items.filter((i) => i.status === '열림');
+    add(`피드백 모두 닫힘${open.length ? ` — 열림 ${open.length}건` : ''}`, open.length === 0);
+    const unlearned = items.filter((i) => i.status === '닫힘' && !i.lesson && !i.once).map((i) => i.id);
+    addLab(`닫힌 피드백마다 교훈 판정(L-ID 또는 일회성 사유)${unlearned.length ? ` — 없음: ${unlearned.join(', ')}` : ''}`, unlearned.length === 0);
+    const fin = p(deck, 'final');
+    const files = exists(fin) ? fs.readdirSync(fin) : [];
+    const noPdf = /^pdf: none$/m.test(read(path.join(fin, 'VERSION')));
+    add(`final/에 pptx${noPdf ? '(PowerPoint 연동 없음 — PDF 생략)' : '·pdf'} 있음(deck finalize)`, files.some((f) => f.endsWith('.pptx')) && (noPdf || files.some((f) => f.endsWith('.pdf'))));
+    addLab('library/design-log.md에 이 덱 기록', read(path.join(ROOT, 'library', 'design-log.md')).includes(path.basename(deck)));
+    add('사용자가 최종본을 확인함', null);
+  }
+  return rows;
+}
+
+// lint는 순환 import를 피하려고 주입받는다(cli가 setLinter로 넣음)
+let lintDeck = null;
+export function setLinter(fn) {
+  lintDeck = fn;
+}
+
+// ── facts ──────────────────────────────────────────────
+function loadYaml(f) {
+  if (!exists(f)) return [];
+  const d = yaml.load(read(f)) || [];
+  return Array.isArray(d) ? d : Object.entries(d).map(([id, v]) => ({ id, ...v }));
+}
+export function loadFactList(deck) {
+  return loadYaml(p(deck, '01_research', 'facts.yaml'));
+}
+
+export const FACT_TYPES = ['fact', 'estimate', 'derived', 'internal'];
+
+/** facts.yaml · sources.yaml 무결성 */
+export function factsCheck(deck) {
+  const errors = [];
+  const warns = [];
+  const facts = loadFactList(deck);
+  const sources = loadYaml(p(deck, '01_research', 'sources.yaml'));
+  const sids = new Set(sources.map((s) => String(s.id)));
+  const seen = new Set();
+  for (const f of facts) {
+    const id = String(f.id || '');
+    if (!/^F-\d+[a-z]?$/.test(id)) errors.push(`사실 ID 형식(F-01): ${id || '(없음)'}`);
+    if (seen.has(id)) errors.push(`사실 ID 중복: ${id}`);
+    seen.add(id);
+    if (!f.claim) errors.push(`${id}: claim 없음`);
+    if (!FACT_TYPES.includes(f.type)) errors.push(`${id}: type은 ${FACT_TYPES.join('|')}`);
+    if (!f.source) errors.push(`${id}: source 없음(RS-01)`);
+    else if (!sids.has(String(f.source))) errors.push(`${id}: sources.yaml에 없는 출처 ${f.source}`);
+    if (f.type === 'fact' && !f.quote && !f.locator) warns.push(`${id}: 원문 인용(quote)이나 위치(locator)가 없음(RS-03)`);
+    if (f.type === 'estimate' && !f.calc && !f.locator) warns.push(`${id}: 추정인데 calc(식·가정)나 locator가 없음(RS-05)`);
+    if (f.type === 'derived' && (!f.calc || !f.locator)) errors.push(`${id}: 자료 집계(derived)는 calc(범위·필터·식)와 locator(파일·시트·열)가 모두 있어야 함(RS-11)`);
+    if (!['high', 'medium', 'low'].includes(f.confidence)) warns.push(`${id}: confidence는 high|medium|low`);
+    if (f.value != null && f.type !== 'internal' && !f.as_of && !f.source) warns.push(`${id}: 기준일(as_of) 없음`);
+  }
+  const sseen = new Set();
+  for (const s of sources) {
+    const id = String(s.id || '');
+    if (!/^S-\d+$/.test(id)) errors.push(`출처 ID 형식(S-01): ${id || '(없음)'}`);
+    if (sseen.has(id)) errors.push(`출처 ID 중복: ${id}`);
+    sseen.add(id);
+    if (!s.publisher && !s.title) errors.push(`${id}: publisher·title 둘 다 없음`);
+    if (!s.url && !s.file) warns.push(`${id}: url·file 둘 다 없음 — 다시 찾을 수 없음`);
+    if (!s.date) warns.push(`${id}: date 없음(RS-04)`);
+    if (![1, 2, 3].includes(Number(s.tier))) warns.push(`${id}: tier는 1|2|3`);
+    if (s.url && !s.accessed) warns.push(`${id}: url 출처에 조회일(accessed) 없음(RS-04)`);
+  }
+  const byUrl = new Map();
+  for (const s of sources) if (s.url) byUrl.set(s.url, [...(byUrl.get(s.url) || []), s.id]);
+  for (const [url, ids] of byUrl) if (ids.length > 1) warns.push(`같은 출처가 여러 ID: ${ids.join(', ')} (${url}) — 하나로 합치세요`);
+  const used = new Set(facts.map((f) => String(f.source)));
+  for (const s of sources) if (!used.has(String(s.id))) warns.push(`${s.id}: 어느 사실도 쓰지 않는 출처`);
+  return { errors, warns, facts: facts.length, sources: sources.length };
+}
+
+/** 01_research/facts/{qid}.yaml · sources/{qid}.yaml → facts.yaml · sources.yaml (ID 충돌 검사) */
+export function factsMerge(deck) {
+  const dir = p(deck, '01_research');
+  const merged = { facts: loadYaml(p(dir, 'facts.yaml')), sources: loadYaml(p(dir, 'sources.yaml')) };
+  const added = { facts: 0, sources: 0 };
+  for (const kind of ['facts', 'sources']) {
+    const sub = p(dir, kind);
+    if (!exists(sub)) continue;
+    const have = new Map(merged[kind].map((x) => [String(x.id), x]));
+    for (const f of fs.readdirSync(sub).filter((x) => /\.ya?ml$/.test(x)).sort()) {
+      for (const item of loadYaml(p(sub, f))) {
+        const id = String(item.id);
+        if (have.has(id)) {
+          if (JSON.stringify(have.get(id)) !== JSON.stringify(item)) throw new Error(`${kind} ID 충돌: ${id}(${f}) — 다른 내용이 이미 있습니다. researcher에게 번호 대역을 나눠 주세요`);
+          continue;
+        }
+        have.set(id, item);
+        merged[kind].push(item);
+        added[kind] += 1;
+      }
+    }
+  }
+  const dump = (arr) => yaml.dump(arr, { lineWidth: 200, noRefs: true });
+  fs.writeFileSync(p(dir, 'facts.yaml'), dump(merged.facts));
+  fs.writeFileSync(p(dir, 'sources.yaml'), dump(merged.sources));
+  return added;
+}
+
+// ── 상태 ──────────────────────────────────────────────
+export function load(deck) {
+  const f = p(deck, 'progress.json');
+  if (!exists(f)) throw new Error(`progress.json이 없습니다: ${deck} — deck init으로 만드세요`);
+  return JSON.parse(read(f));
+}
+function save(deck, data) {
+  fs.writeFileSync(p(deck, 'progress.json'), JSON.stringify(data, null, 1) + '\n');
+}
+function log(data, stage, note) {
+  data.log.push({ at: now(), stage, note });
+}
+const stageOf = (data, n) => data.stages.find((s) => s.id === n);
+export const openStage = (data) => data.stages.find((s) => s.status !== 'done')?.id ?? null;
+/** schema 2 이전(7단계 · 관문 3개)으로 만든 덱 — 읽기만 한다 */
+export const isLegacy = (data) => data.schema !== SCHEMA;
+function assertCurrent(data) {
+  if (isLegacy(data)) throw new Error('이전 방식(7단계)으로 만든 덱입니다 — 읽기만 합니다. 새로 만들려면 deck init');
+}
+
+export function init(deckDir, { title = '', type = '' } = {}) {
+  if (exists(p(deckDir, 'progress.json'))) throw new Error(`이미 있는 덱입니다: ${deckDir}`);
+  for (const d of ['00_inbox', '01_research/notes', '01_research/facts', '01_research/sources', '02_story', '03_spec', '04_out', '05_qa']) fs.mkdirSync(p(deckDir, d), { recursive: true });
+  const T = path.join(ROOT, 'templates');
+  const copy = (from, to, fill = (s) => s) => {
+    if (!exists(p(deckDir, to))) fs.writeFileSync(p(deckDir, to), fill(read(path.join(T, from))));
+  };
+  copy('brief.md', 'brief.md', (s) => s.replace(/^title: ""/m, `title: "${title}"`).replace(/^type: ""/m, `type: "${type}"`));
+  copy('questions.md', '01_research/questions.md');
+  copy('storyline.md', '02_story/storyline.md');
+  const data = {
+    schema: SCHEMA,
+    deck: path.basename(deckDir),
+    created: today(),
+    stages: STAGES.map((s) => ({ id: s.id, name: s.name, status: s.id === 1 ? 'doing' : 'todo' })),
+    waits: [],
+    log: [],
+  };
+  log(data, 1, '덱 생성');
+  save(deckDir, data);
+  return data;
+}
+
+export function show(deck) {
+  const data = load(deck);
+  const out = [];
+  const legacy = isLegacy(data);
+  out.push(`# ${data.deck}${legacy ? ' (이전 방식 7단계 — 읽기만)' : ` · ${profile()}`}`);
+  for (const s of data.stages) {
+    const meta = legacy ? null : STAGES.find((x) => x.id === s.id);
+    const mark = { done: 'x', doing: '>', todo: ' ', recheck: '!' }[s.status];
+    const tail = s.status === 'done' ? ` (${s.done_at}${s.approval ? ` · ${s.approval.gate} 승인` : ''})` : s.status === 'recheck' ? ' (다시 확인 필요)' : '';
+    out.push(`[${mark}] ${s.id} ${s.name}${meta?.gate ? ' · 사용자 확인' : ''}${tail}`);
+  }
+  const n = openStage(data);
+  if (legacy) out.push('', n ? `이전 방식 ${n}단계에서 멈춘 덱` : '모든 단계 완료');
+  else if (n) {
+    out.push('', `## 지금: ${n}단계 ${stageOf(data, n).name} — 남은 조건`);
+    for (const [d, ok] of checks(deck, n)) if (ok !== true) out.push(`- ${ok === null ? '확인 필요' : '미충족'}: ${d}`);
+  } else out.push('', '모든 단계 완료');
+  const waits = data.waits.filter((w) => !w.received);
+  if (waits.length) out.push('', '## 대기', ...waits.map((w) => `- ${w.what} (${w.since}부터)`));
+  if (data.log.length) out.push('', '## 최근 기록', ...data.log.slice(-5).map((l) => `- ${l.at} [${l.stage}] ${l.note}`));
+  return out.join('\n');
+}
+
+export function stagesTable() {
+  const rows = ['| # | 단계 | 담당 | 기계가 검사하는 조건 | 사람이 확인하는 조건(--confirm) | lab에서 더하는 것 |', '|---|---|---|---|---|---|'];
+  const tmp = path.join(PROJECT, 'decks', '.stage-probe');
+  for (const s of STAGES) {
+    const res = checks(tmp, s.id, { lab: true });
+    const core = res.filter(([d]) => !d.startsWith('[lab] '));
+    const machine = core.filter(([, ok]) => ok !== null).map(([d]) => d.replace(/ — .*/, '')).join(' · ') || '—';
+    const human = core.filter(([, ok]) => ok === null).map(([d]) => d).join(' · ') || '—';
+    const lab = res.filter(([d]) => d.startsWith('[lab] ')).map(([d]) => d.slice(6).replace(/ — .*/, '')).join(' · ');
+    rows.push(`| ${s.id} | ${s.name} | ${s.owner} | ${machine} | ${human} | ${[s.lab, lab].filter(Boolean).join(' — ') || '—'} |`);
+  }
+  return rows.join('\n');
+}
+
+export function done(deck, n, { confirm } = {}) {
+  const data = load(deck);
+  assertCurrent(data);
+  const st = stageOf(data, n);
+  if (!st) throw new Error(`없는 단계: ${n}`);
+  const open = openStage(data);
+  if (open !== null && n > open) return { ok: false, msg: [`${open}단계가 아직 열려 있습니다. 단계는 차례대로 끝냅니다.`] };
+  // 앞 확인 단계 승인 뒤 바뀐 산출물
+  const stale = [];
+  for (const s of data.stages) {
+    if (s.id >= n || !s.approval) continue;
+    const h = sha(gateFiles(deck, s.approval.gate));
+    if (h !== s.approval.hash) stale.push(`${s.approval.gate} 확인(${s.id}단계) 승인 뒤 ${s.approval.files.join(', ')}이(가) 바뀌었습니다 → deck reopen ${s.id} --reason "…" 후 다시 승인`);
+  }
+  if (stale.length) return { ok: false, msg: stale };
+  if (st.status === 'done') return { ok: false, msg: [`${n}단계는 이미 완료했습니다. 고치려면 deck reopen ${n} --reason "…"`] };
+  const res = checks(deck, n);
+  const failed = res.filter(([, ok]) => ok === false).map(([d]) => `미충족: ${d}`);
+  const human = res.filter(([, ok]) => ok === null).map(([d]) => d);
+  if (failed.length || (human.length && !confirm)) {
+    return { ok: false, msg: [...failed, ...(confirm ? [] : human.map((d) => `확인 필요: ${d} — --confirm "사유"로 남깁니다`))] };
+  }
+  st.status = 'done';
+  st.done_at = today();
+  const gate = STAGES.find((x) => x.id === n).gate;
+  if (gate) {
+    const files = gateFiles(deck, gate);
+    st.approval = { gate, hash: sha(files), files: files.map((f) => path.relative(deck, f)), at: now(), note: confirm || '' };
+  }
+  const next = data.stages.find((s) => s.status !== 'done');
+  if (next && next.status === 'todo') next.status = 'doing';
+  log(data, n, `완료${confirm ? ` — ${confirm}` : ''}`);
+  save(deck, data);
+  return { ok: true, msg: [`${n}단계 ${st.name} 완료${gate ? ` · ${gate} 승인 기록` : ''}`], next: next ? `${next.id}단계 ${next.name}` : null };
+}
+
+export function reopen(deck, n, reason) {
+  if (!reason) throw new Error('--reason "왜 다시 여는지"가 필요합니다');
+  const data = load(deck);
+  assertCurrent(data);
+  const st = stageOf(data, n);
+  if (!st) throw new Error(`없는 단계: ${n}`);
+  st.status = 'doing';
+  delete st.approval;
+  for (const s of data.stages) {
+    if (s.id > n && s.status === 'done') {
+      s.status = 'recheck';
+      delete s.approval;
+    } else if (s.id > n && s.status === 'doing') s.status = 'todo';
+  }
+  log(data, n, `다시 엶 — ${reason}`);
+  save(deck, data);
+  return `${n}단계 ${st.name}를 다시 열었습니다. 뒤 단계는 「다시 확인 필요」로 표시했습니다(산출물은 그대로).`;
+}
+
+export function addWait(deck, what) {
+  const data = load(deck);
+  data.waits.push({ what, since: today(), received: null });
+  log(data, openStage(data), `대기 — ${what}`);
+  save(deck, data);
+}
+export function received(deck, what) {
+  const data = load(deck);
+  const w = data.waits.find((x) => !x.received && x.what.includes(what));
+  if (!w) throw new Error(`대기 목록에 없는 항목: ${what}`);
+  w.received = today();
+  log(data, openStage(data), `받음 — ${w.what}`);
+  save(deck, data);
+  return w.what;
+}
+export function note(deck, text) {
+  const data = load(deck);
+  log(data, openStage(data), text);
+  save(deck, data);
+}
+// ── 피드백 원장(추가만) ──────────────────────────────────
+const ROUTE = { copy: 4, design: 4, logic: 3, fact: 2 };
+export function feedbackAdd(deck, { text, slide = '', type }) {
+  if (!ROUTE[type]) throw new Error(`--type은 ${Object.keys(ROUTE).join('|')}`);
+  const f = p(deck, '05_qa', 'feedback.jsonl');
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  const n = feedbackItems(deck).length + 1;
+  const id = `FB-${String(n).padStart(2, '0')}`;
+  fs.appendFileSync(f, JSON.stringify({ op: 'add', id, at: now(), slide, type, text }) + '\n');
+  renderFeedback(deck);
+  return { id, back: ROUTE[type] };
+}
+export function feedbackClose(deck, id, noteText, op = 'close', { lesson = '', once = '', lessonIds = null } = {}) {
+  const item = feedbackItems(deck).find((i) => i.id === id);
+  if (!item) throw new Error(`없는 피드백: ${id}`);
+  if (item.status !== '열림') throw new Error(`${id}는 이미 ${item.status}입니다`);
+  if (!noteText) throw new Error('--note "무엇을 어떻게 반영했는지"가 필요합니다');
+  const ev = { op, id, at: now(), note: noteText };
+  if (op === 'close') {
+    // 학습 고리(lab): 닫을 때 재발 방지 판정이 있어야 한다(deck-feedback 「4. 학습」). lite는 선택
+    if (isLab() && !lesson && !once) throw new Error('--lesson L-xx(하네스를 보강한 교훈) 또는 --once "일회성 사유" 가운데 하나가 필요합니다 — deck-feedback 「4. 학습」');
+    if (lesson && once) throw new Error('--lesson과 --once는 하나만');
+    if (lesson && lessonIds && !lessonIds.includes(lesson)) throw new Error(`library/lessons.yaml에 ${lesson}이 없습니다 — 교훈을 먼저 적고 deck lessons check`);
+    if (lesson) ev.lesson = lesson;
+    if (once) ev.once = once;
+  }
+  fs.appendFileSync(p(deck, '05_qa', 'feedback.jsonl'), JSON.stringify(ev) + '\n');
+  renderFeedback(deck);
+}
+export function renderFeedback(deck) {
+  const items = feedbackItems(deck);
+  const lines = ['# 피드백', '', '원장(05_qa/feedback.jsonl)에서 만든 보기 파일입니다. 직접 고치지 말고 `deck feedback`을 쓰세요.', '', '| ID | 장 | 종류 | 내용 | 상태 | 반영 | 교훈 |', '|---|---|---|---|---|---|---|'];
+  for (const i of items) lines.push(`| ${i.id} | ${i.slide || '-'} | ${i.type} | ${i.text.replace(/\|/g, '\\|')} | ${i.status} | ${(i.resolution || '').replace(/\|/g, '\\|')} | ${i.lesson || (i.once ? `일회성 — ${i.once.replace(/\|/g, '\\|')}` : '-')} |`);
+  fs.writeFileSync(p(deck, 'feedback.md'), lines.join('\n') + '\n');
+  return items;
+}
+export { feedbackItems };
