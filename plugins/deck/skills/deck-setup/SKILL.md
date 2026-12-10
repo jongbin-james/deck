@@ -7,7 +7,7 @@ argument-hint: "[--live]"
 # 환경 점검
 
 > 배포판 경로 — 이 문서와 references에 나오는 이름은 아래로 읽는다
-> - 엔진 명령 `deck …` = `node "${CLAUDE_PLUGIN_ROOT}/engine/src/cli.js" …` (Bash 작업 폴더 = 사용자 프로젝트, 덱은 그 아래 `decks/`)
+> - 엔진 명령 `deck …` = `node "${CLAUDE_PLUGIN_ROOT}/engine/src/cli.js" …` (Bash 작업 폴더 = 사용자 프로젝트, 덱은 그 아래 `decks/`). 한 번에 하나씩, `cd` · `&&` · `|` 없이 실행하고 덱 파일은 Write · Edit 도구로 쓴다 — 그래야 사용자에게 허용을 묻지 않는다
 > - `DESIGN.md` = 프로젝트 맨 위 `deck-design.md`가 있으면 그것, 없으면 `${CLAUDE_PLUGIN_ROOT}/DESIGN.md` · `templates/` = `${CLAUDE_PLUGIN_ROOT}/templates/`
 > - 다른 스킬의 references = `${CLAUDE_PLUGIN_ROOT}/skills/<스킬>/references/`
 
@@ -31,11 +31,11 @@ argument-hint: "[--live]"
 | PowerPoint 자동화 권한 FAIL | macOS가 터미널의 PowerPoint 제어를 막음 | 시스템 설정 → 개인정보 보호 및 보안 → 자동화 → 쓰는 터미널(또는 Claude) 아래 Microsoft PowerPoint 켜기 |
 | pdftoppm · pdffonts WARN | 장 그림 · PDF 서체 검사 도구가 없음(선택) | `brew install poppler` — 없어도 덱은 만들어진다 |
 | .venv 없음 WARN | 공식 OOXML 검증 · 접촉 시트(선택) | 배포판에서는 건너뛰어도 된다 |
-| 착수 입력 화면 WARN | 입력 화면 파일이 없음 | 플러그인 다시 설치. 그동안은 선택 창으로 착수한다 |
+| 작업 화면 WARN | 작업 화면 파일이 없음 | 플러그인 다시 설치. 그동안은 터미널 선택 창으로 진행한다 |
 
 ## 권한 확인 줄이기(선택)
 
-엔진 명령은 매번 `node "<플러그인 폴더>/engine/src/cli.js" …`로 실행된다. 확인 창이 번거롭다고 하면, 확인 창에서 「이 명령 항상 허용」을 고르면 된다고 알린다. 설정 파일을 대신 고치지 않는다.
+`/start`로 작업 화면을 연 세션에서는 덱 작업(현재 덱 폴더 쓰기 · 엔진 명령 · 조사를 고른 덱의 웹 검색과 페이지 열기)이 묻지 않고 진행되고, 나머지는 작업 화면에 「허용 · 거절」로 뜬다. 화면 없이 쓰는데 확인 창이 번거롭다고 하면, 확인 창에서 「이 명령 항상 허용」을 고르면 된다고 알린다. 설정 파일을 대신 고치지 않는다.
 
 ## 회사 디자인으로 바꾸기(선택)
 

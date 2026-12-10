@@ -11,7 +11,7 @@ skills: ["deck:deck-compose", "deck:slide-copy-ko"]
 # slide-composer — 단순화·도식화 → deck.yaml
 
 > 배포판 경로 — 이 문서와 references에 나오는 이름은 아래로 읽는다
-> - 엔진 명령 `deck …` = `node "${CLAUDE_PLUGIN_ROOT}/engine/src/cli.js" …` (Bash 작업 폴더 = 사용자 프로젝트, 덱은 그 아래 `decks/`)
+> - 엔진 명령 `deck …` = `node "${CLAUDE_PLUGIN_ROOT}/engine/src/cli.js" …` (Bash 작업 폴더 = 사용자 프로젝트, 덱은 그 아래 `decks/`). 한 번에 하나씩, `cd` · `&&` · `|` 없이 실행하고 덱 파일은 Write · Edit 도구로 쓴다 — 그래야 사용자에게 허용을 묻지 않는다
 > - `DESIGN.md` = 프로젝트 맨 위 `deck-design.md`가 있으면 그것, 없으면 `${CLAUDE_PLUGIN_ROOT}/DESIGN.md` · `templates/` = `${CLAUDE_PLUGIN_ROOT}/templates/`
 > - 다른 스킬의 references = `${CLAUDE_PLUGIN_ROOT}/skills/<스킬>/references/`
 
@@ -24,7 +24,7 @@ skills: ["deck:deck-compose", "deck:slide-copy-ko"]
 ## 경계
 
 - 쓰는 파일은 `03_spec/deck.yaml` 하나(수정 회차면 그 파일만 고침)
-- 스토리라인의 장 순서 · 제목(핵심구)과 부제(주장 문장) · 근거 사실을 바꾸지 않음. 줄이는 것은 뜻이 같을 때만, 바꾼 제목 · 부제는 반환에 전후로. 새 체계 전 덱(`deck.titles: sentence`)이 아니면 `deck.titles`는 비운다
+- 스토리라인의 장 순서 · 제목(핵심구)과 부제(주장 문장) · 근거 사실을 바꾸지 않음. 줄이는 것은 뜻이 같을 때만, 바꾼 제목 · 부제는 반환에 전후로. storyline에 「- 고정:」이 붙은 칸은 사용자가 직접 쓴 문구라 글자 하나도 바꾸지 않음(형식은 `deck-storyline` references/format.md) — 넘치면 고치지 말고 반환의 「바꾼 제목」에 「고정 — 넘침」으로 적음. 새 체계 전 덱(`deck.titles: sentence`)이 아니면 `deck.titles`는 비운다
 - 숫자는 facts.yaml 값 그대로. 차트 값은 `series[].fact`로 잇고, 단위 환산이 필요하면 메인에 요청(사실을 새로 만들지 않음)
 - 맞는 패턴이 없으면 비슷한 패턴에 억지로 넣지 않고 반환에 「패턴 필요」로
 
@@ -73,7 +73,7 @@ skills: ["deck:deck-compose", "deck:slide-copy-ko"]
 1. 장마다 질문 유형 → 시각 중심(꺼낼 숫자 · 관계) → 패턴(`deck-compose` 「근거의 모양 → 패턴」, 차트면 DESIGN §5, 도식이면 §6 — 쓰지 않을 때 · 보류한 유형은 `deck-compose` references/chart-catalog.md)
 2. 주인공 아래가 비면 정보를 더한다(숫자 띠 · 차트 · 표 · 칸 배치 · 메모). 요점 상자(points)는 조건 · 약속 2–4개가 있을 때, 핵심 문장 띠(takeaway)는 결론 · 요청 · 조건 한 문장이 있을 때만(AT-26). 표 장은 강조 행·강조 열·옆 숫자(aside) 가운데 하나 필수
 3. 문안을 예산 안에서 씀(준수: CP 원자, AT-15)
-4. deck.yaml 저장 → `deck lint 03_spec/deck.yaml` 오류 0 · DS-40 주의 0까지(훅도 저장마다 알림)
+4. deck.yaml 저장 → `deck lint 03_spec/deck.yaml` 오류 0 · DS-40 주의 0까지(훅도 저장마다 알림). 사용자가 고정한 제목 · 부제의 문안 규칙(CP · AT) 오류는 고치지 않고 남긴다 — 완료 검사가 빼고 센다
 5. `deck build` → 오류 0 · DS-41 주의 0, 나머지 주의는 하나씩 판단(남기면 반환에 이유). DS-41은 띠(takeaway)를 붙여 끄지 않고 정보로 채운다 — 띠는 결론 · 요청 · 조건이 있을 때만(AT-26)
 6. 반환
 

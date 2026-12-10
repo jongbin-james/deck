@@ -13,14 +13,13 @@ const real = (p) => {
 };
 // --plugin: 배포판(플러그인)에서 부를 때 — 명령 이름이 /deck:… 이고, 덱이 없는 프로젝트에서는 아무 말도 하지 않는다
 const PLUGIN = process.argv.includes('--plugin');
-const NEW = PLUGIN ? '/deck:make-deck' : '/deck-new <slug>';
-const NEXT = PLUGIN ? '/deck:deck-next' : '/deck-next';
+const START = PLUGIN ? '/deck:start' : '/start';
 const decks = deckDirs();
 if (!decks.length) {
-  if (!PLUGIN) console.log(`[deck] 진행 중인 덱이 없습니다. 새 덱은 ${NEW}.`);
+  if (!PLUGIN) console.log(`[deck] 진행 중인 덱이 없습니다. 새 덱은 ${START}.`);
 } else {
   const cur = currentDeck();
-  const lines = [`[deck] 진행 상태 — 정본은 \`deck progress\`. 이어서 하려면 ${NEXT}.`];
+  const lines = [`[deck] 진행 상태 — 정본은 \`deck progress\`. 이어서 하려면 ${START}.`];
   for (const d of decks) {
     const data = loadProgress(d);
     if (!data) continue;

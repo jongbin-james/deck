@@ -120,9 +120,9 @@ export async function doctor({ live = false } = {}) {
   }
 
   {
-    const { INTAKE_HTML } = await import('./intake.js');
-    const ok = fs.existsSync(INTAKE_HTML);
-    add(ok ? 'PASS' : 'WARN', '착수 입력 화면', ok ? path.relative(ROOT, INTAKE_HTML) : `${INTAKE_HTML} 없음 — 선택 창으로 착수합니다${IS_PLUGIN ? '' : '(만들기: cd intake-ui && npm install && npm run build)'}`);
+    const { STUDIO_HTML } = await import('./studio/server.js');
+    const ok = fs.existsSync(STUDIO_HTML);
+    add(ok ? 'PASS' : 'WARN', '작업 화면', ok ? path.relative(ROOT, STUDIO_HTML) : `${STUDIO_HTML} 없음 — 터미널 선택 창으로 진행합니다${IS_PLUGIN ? '' : '(만들기: cd studio-ui && npm install && npm run build)'}`);
   }
   const { officeBackend } = await import('./office/index.js');
   const office = officeBackend();

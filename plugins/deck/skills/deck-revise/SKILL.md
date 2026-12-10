@@ -7,7 +7,7 @@ effort: high
 # 피드백 — 기록 → 복귀점 → 반영 → 새 판 → 닫기
 
 > 배포판 경로 — 이 문서와 references에 나오는 이름은 아래로 읽는다
-> - 엔진 명령 `deck …` = `node "${CLAUDE_PLUGIN_ROOT}/engine/src/cli.js" …` (Bash 작업 폴더 = 사용자 프로젝트, 덱은 그 아래 `decks/`)
+> - 엔진 명령 `deck …` = `node "${CLAUDE_PLUGIN_ROOT}/engine/src/cli.js" …` (Bash 작업 폴더 = 사용자 프로젝트, 덱은 그 아래 `decks/`). 한 번에 하나씩, `cd` · `&&` · `|` 없이 실행하고 덱 파일은 Write · Edit 도구로 쓴다 — 그래야 사용자에게 허용을 묻지 않는다
 > - `DESIGN.md` = 프로젝트 맨 위 `deck-design.md`가 있으면 그것, 없으면 `${CLAUDE_PLUGIN_ROOT}/DESIGN.md` · `templates/` = `${CLAUDE_PLUGIN_ROOT}/templates/`
 > - 다른 스킬의 references = `${CLAUDE_PLUGIN_ROOT}/skills/<스킬>/references/`
 
@@ -19,6 +19,7 @@ effort: high
 ## 1. 기록
 
 - 지적을 하나씩 나눠 종류를 정한다. 사용자 말의 요지를 바꾸지 않는다
+- **작업 화면에서 온 의견**은 파일(`05_qa/review/*.json`)로 온다 → `deck feedback import <파일>`로 목록을 보고, 차례대로 종류를 정해 `--types copy,design,…`로 한 번에 기록한다. 하나씩 `feedback add` 하지 않는다. 그림에서 누른 자리의 요소 ID가 함께 온다
 
 | 종류 | 무엇 | 복귀점 |
 |---|---|---|
@@ -41,15 +42,15 @@ effort: high
 - copy · design: deck.yaml의 해당 장만(`deck:slide-composer` 수정 회차 또는 메인) → `deck render`(작업본) → 눈 검사
 - logic: storyline.md → 목차 재확인 → 시안부터
 - fact: 그 사실만 다시 정리(리서치를 고른 덱이면 그 질문만 `deck:researcher`) → `facts merge` → 핵심 수치표 갱신 → 목차 재확인 → 시안부터
-- **판은 한 번에** — 같은 차례에 받은 지적을 모두 반영한 뒤 `deck snapshot` 한 번으로 새 판을 만들어 보여 준다. 지적마다 판을 만들지 않는다
+- **판은 한 번에** — 같은 차례에 받은 지적을 모두 반영한 뒤 `deck snapshot` 한 번으로 새 판을 만들고, 그 의견들을 닫은 다음(「닫기」) `AskUserQuestion` 「시안 확인」으로 보여 준다. 지적마다 판을 만들지 않는다
 - 반영할 수 없거나 반영하면 다른 규칙과 부딪히면(예: 강조색 두 개) 이유와 대안을 말하고 사용자가 정하게 한다
 
 ## 4. 닫기
 
-- 반영한 판이 나오면 `deck feedback close FB-xx --note "{무엇을 어떻게 — vN}"`.
+- 반영한 판이 나오면 `deck feedback close FB-xx --note "{무엇을 어떻게}"`. 이 글이 다음 「시안 확인」 화면의 「지난 의견」에 그대로 보인다 — 사용자에게 하는 존댓말 한 문장으로, 안쪽 말 없이.
 - 반영하지 않기로 사용자와 정했으면 `deck feedback reject FB-xx --note "{이유}"`
 
 ## 5. 마무리(5단계)
 
 - 열린 피드백 0 → `deck finalize`(마지막 판)
-- `AskUserQuestion` 「최종본 확인」 → `deck done 5 --confirm`
+- `AskUserQuestion` 「최종본 확인」 → `deck done 5 --confirm` → 「다음 작업」(start 스킬 「5단계」)

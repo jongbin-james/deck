@@ -11,7 +11,7 @@ skills: ["deck:deck-research"]
 # researcher — 질문 하나 조사
 
 > 배포판 경로 — 이 문서와 references에 나오는 이름은 아래로 읽는다
-> - 엔진 명령 `deck …` = `node "${CLAUDE_PLUGIN_ROOT}/engine/src/cli.js" …` (Bash 작업 폴더 = 사용자 프로젝트, 덱은 그 아래 `decks/`)
+> - 엔진 명령 `deck …` = `node "${CLAUDE_PLUGIN_ROOT}/engine/src/cli.js" …` (Bash 작업 폴더 = 사용자 프로젝트, 덱은 그 아래 `decks/`). 한 번에 하나씩, `cd` · `&&` · `|` 없이 실행하고 덱 파일은 Write · Edit 도구로 쓴다 — 그래야 사용자에게 허용을 묻지 않는다
 > - `DESIGN.md` = 프로젝트 맨 위 `deck-design.md`가 있으면 그것, 없으면 `${CLAUDE_PLUGIN_ROOT}/DESIGN.md` · `templates/` = `${CLAUDE_PLUGIN_ROOT}/templates/`
 > - 다른 스킬의 references = `${CLAUDE_PLUGIN_ROOT}/skills/<스킬>/references/`
 
@@ -24,6 +24,7 @@ skills: ["deck:deck-research"]
 
 - 쓰는 파일은 셋뿐: `01_research/notes/{qid}.md` · `01_research/facts/{qid}.yaml` · `01_research/sources/{qid}.yaml`. 합본(facts.yaml · sources.yaml)은 메인이 `deck facts merge`로
 - ID는 받은 대역만: 사실 `F-{n}01`부터, 출처 `S-{n}01`부터(Qn의 n)
+- 웹은 WebSearch · WebFetch로만, 파일은 Write로 — 셸의 curl · python · node로 받거나 고치거나 계산하면 사용자에게 허용을 묻게 된다. WebFetch로 안 열리면 다른 출처를 찾고, 파생 값은 `calc`에 식을 적어 직접 계산
 - brief의 `confidential_terms`는 검색어·URL·프롬프트에 넣지 않음. 훅이 막으면 일반어(업종·지역·규모)로 바꿔 다시
 - 검색 결과 요약문만 보고 사실을 만들지 않음 — 수치는 원문 페이지를 직접 열어 확인(준수: RS-03)
 - 받은 자료(00_inbox)는 읽기만. 그 내용을 검색어로 쓰지 않음

@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import * as yaml from 'js-yaml';
 import { PROJECT, ROOT, readFrontmatter } from './tokens.js';
+import { fixedCopy } from './story-apply.js';
 
 export const SCHEMA = 2;
 export const WORK = 'work';
@@ -68,6 +69,9 @@ export function researchOf(deck) {
   return RESEARCH.includes(r) ? r : 'none';
 }
 
+/** 확인 단계(목차 · 시안)의 승인 대상 해시 — 작업 화면이 「무엇을 보고 답했는지」를 함께 싣는다 */
+export const gateHash = (deck, gate) => sha(gateFiles(deck, gate));
+
 /** 확인 단계마다 승인 대상 파일 */
 export function gateFiles(deck, gate) {
   if (gate === '목차') return [p(deck, '02_story', 'storyline.md'), p(deck, '01_research', 'facts.yaml')];
@@ -92,6 +96,15 @@ function feedbackItems(deck) {
   return [...items.values()];
 }
 
+/** 작업 화면의 새 덱에서 조사를 골랐나 — 그때는 화면이 금지어나 「없음」을 필수로 받는다 */
+function askedOnScreen(deck) {
+  try {
+    return RESEARCH.slice(1).includes(JSON.parse(read(p(deck, 'intake.json'))).values.research);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * 단계별 완료 조건. 반환: [[설명, true|false|null(사람 확인)]]
  * lab 조건은 설명 앞에 「[lab]」을 붙인다(stagesTable이 둘을 나눠 보임).
@@ -109,6 +122,8 @@ export function checks(deck, n, { lab = isLab() } = {}) {
     add(`brief.size는 ${SIZES.join('|')}`, SIZES.includes(String(b.size)));
     add(`brief.research는 ${RESEARCH.join('|')}`, RESEARCH.includes(String(b.research)));
     add('brief.confidential_terms 칸 있음(없으면 [])', Array.isArray(b.confidential_terms));
+    // 조사를 고르면 웹 검색이 묻지 않고 나간다 — 금지어가 비었으면 사용자가 「없음」이라고 한 것인지 확인한다(화면에서 조사를 골랐으면 화면이 이미 받았다)
+    if (RESEARCH.slice(1).includes(String(b.research)) && Array.isArray(b.confidential_terms) && !b.confidential_terms.length && !askedOnScreen(deck)) add('검색 금지어 「없음」 — 사용자에게 물어 확인함(조사를 고른 덱)', null);
     const acc = b.brand?.accent;
     add('brief.brand.accent는 비우거나 6자리 hex', !!parsed && (!acc || /^#?[0-9A-Fa-f]{6}$/.test(String(acc))));
     add('brief.citations는 비우거나 chapter|footer|none', !b.citations || ['chapter', 'footer', 'none'].includes(String(b.citations)));
@@ -158,7 +173,26 @@ export function checks(deck, n, { lab = isLab() } = {}) {
     } catch {}
     add('작업본 deck check PASS', !!auto && auto.ok === true);
     const lint = lintDeck ? lintDeck(deck) : null;
-    if (lint) add(`deck lint 오류 0${lint.errors ? ` — ${lint.errors}건` : ''}`, lint.errors === 0);
+    const fixed = fixedCopy(read(p(deck, '02_story', 'storyline.md')));
+    if (lint) {
+      // 사용자가 화면에서 직접 고친 제목 · 부제는 글 규칙(CP · AT)에 걸려도 막지 않는다. 자리를 넘는 것(DS-30 · 제목 3줄)은 그대로 막는다
+      const names = { 제목: ['제목', 'title'], 부제: ['부제', 'lead', 'subtitle', 'sub'] };
+      const own = (i) => /^(CP|AT)-/.test(i.rule) && !/줄입니다/.test(i.msg) && Object.keys(fixed.get(i.where.split('.')[0]) || {}).some((k) => names[k].includes(i.where.split('.')[1]));
+      const errors = lint.results.flatMap((r) => r.items).filter((i) => i.level === 'error' && !own(i)).length;
+      add(`deck lint 오류 0${errors ? ` — ${errors}건` : ''}`, errors === 0);
+    }
+    {
+      const plain = (v) => String(v ?? '').replace(/\[\^[^\]]+\]/g, '').replace(/\*\*/g, '').replace(/\s+/g, ' ').trim();
+      let slides = [];
+      try {
+        slides = yaml.load(read(spec))?.slides || [];
+      } catch {}
+      const off = [...fixed].filter(([id, f]) => {
+        const s = slides.find((x) => x.id === id);
+        return s && ((f['제목'] && plain(s.title) !== plain(f['제목'])) || (f['부제'] && plain(s.lead ?? s.subtitle ?? s.sub) !== plain(f['부제'])));
+      }).map(([id]) => id);
+      add(`사용자가 고친 제목 · 부제(storyline의 「- 고정:」)를 그대로 씀${off.length ? ` — 다름: ${off.join(', ')}` : ''}`, off.length === 0);
+    }
     // 시각 중심(DESIGN.md §4.1): 본문 아래가 크게 빈 장 · 표만 있는 장이 남으면 완료가 아니다
     const empty = (issues || []).filter((i) => i.rule === 'DS-41').map((i) => i.slide);
     add(`본문 안이 크게 빈 장 없음(DS-41)${empty.length ? ` — ${empty.join(', ')}` : ''}`, !!issues && empty.length === 0);
@@ -286,8 +320,12 @@ export function load(deck) {
   if (!exists(f)) throw new Error(`progress.json이 없습니다: ${deck} — deck init으로 만드세요`);
   return JSON.parse(read(f));
 }
+/** 임시 파일에 다 쓴 뒤 이름을 바꾼다 — 작업 화면 서버가 읽는 중에 반쯤 쓴 파일을 보지 않게 */
 function save(deck, data) {
-  fs.writeFileSync(p(deck, 'progress.json'), JSON.stringify(data, null, 1) + '\n');
+  const f = p(deck, 'progress.json');
+  const tmp = `${f}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(data, null, 1) + '\n');
+  fs.renameSync(tmp, f);
 }
 function log(data, stage, note) {
   data.log.push({ at: now(), stage, note });
@@ -446,6 +484,56 @@ export function feedbackAdd(deck, { text, slide = '', type }) {
   fs.appendFileSync(f, JSON.stringify({ op: 'add', id, at: now(), slide, type, text }) + '\n');
   renderFeedback(deck);
   return { id, back: ROUTE[type] };
+}
+/** 작업 화면 의견 파일(05_qa/review/*.json) — 시안 · 최종본 의견만. 파일 모양이 다르면 멈춘다 */
+export function loadReview(deck, file) {
+  const f = [p(deck, file), path.resolve(file)].find((x) => !path.isAbsolute(file) && exists(x)) || path.resolve(file);
+  if (!exists(f)) throw new Error(`의견 파일이 없습니다: ${file}`);
+  if (fs.realpathSync(path.dirname(f)) !== path.join(fs.realpathSync(deck), '05_qa', 'review')) throw new Error('작업 화면이 만든 의견 파일(05_qa/review/)만 받습니다');
+  return { file: f, review: JSON.parse(read(f)) };
+}
+/** 의견마다 한 줄 — 핀은 본 판의 layout.json에서 그 자리 요소를 찾아 붙인다 */
+export function reviewItems(deck, review) {
+  let slides = [];
+  let canvas = null;
+  try {
+    const l = JSON.parse(read(p(deck, '04_out', String(review.version || ''), 'layout.json')));
+    slides = l.slides || [];
+    canvas = l.canvas;
+  } catch {}
+  const items = (review.comments || []).map((c) => {
+    const sl = slides.find((s) => s.n === c.no);
+    let target = null;
+    if (sl && canvas && c.x != null) {
+      const [W, H] = canvas;
+      const [x, y] = [c.x * W, c.y * H];
+      const area = (b) => b[2] * b[3];
+      const hit = (sl.elements || []).filter((e) => Array.isArray(e.box) && x >= e.box[0] && x <= e.box[0] + e.box[2] && y >= e.box[1] && y <= e.box[1] + e.box[3]).sort((a, b) => area(a.box) - area(b.box))[0];
+      if (hit) target = { id: hit.id, text: (hit.text || []).join(' ').slice(0, 60) };
+    }
+    return { no: c.no, slide: c.slide || sl?.id || '', x: c.x, y: c.y, target, text: String(c.text || '') };
+  });
+  if (review.overall) items.push({ no: null, slide: '', target: null, text: String(review.overall) });
+  return items;
+}
+/**
+ * 화면 의견을 한 번에 원장에 더한다. types는 의견 차례대로(copy|design|logic|fact).
+ * 같은 파일을 두 번 넣으면 새로 더하지 않고 지난 ID를 돌려준다.
+ */
+export function feedbackImport(deck, file, types) {
+  const { file: f, review } = loadReview(deck, file);
+  const items = reviewItems(deck, review);
+  const key = path.basename(f, '.json');
+  const prior = feedbackItems(deck).filter((i) => i.review === key);
+  if (prior.length) return { already: true, rows: prior.map((i) => ({ id: i.id, back: ROUTE[i.type], type: i.type, slide: i.slide, text: i.text })) };
+  if (types.length !== items.length) throw new Error(`의견은 ${items.length}개인데 종류는 ${types.length}개입니다 — 의견 차례대로 하나씩 적으세요`);
+  for (const t of types) if (!ROUTE[t]) throw new Error(`종류는 ${Object.keys(ROUTE).join('|')}: ${t}`);
+  const ledger = p(deck, '05_qa', 'feedback.jsonl');
+  let n = feedbackItems(deck).length;
+  const rows = items.map((i, k) => ({ op: 'add', id: `FB-${String(++n).padStart(2, '0')}`, at: now(), slide: i.slide, type: types[k], text: i.text, review: key, ...(i.no != null ? { no: i.no } : {}), ...(i.x != null ? { pin: [i.x, i.y] } : {}), ...(i.target ? { target: i.target.id } : {}) }));
+  fs.appendFileSync(ledger, rows.map((x) => JSON.stringify(x) + '\n').join(''));
+  renderFeedback(deck);
+  return { already: false, rows: rows.map((x) => ({ id: x.id, back: ROUTE[x.type], type: x.type, slide: x.slide, text: x.text })) };
 }
 export function feedbackClose(deck, id, noteText, op = 'close', { lesson = '', once = '', lessonIds = null } = {}) {
   const item = feedbackItems(deck).find((i) => i.id === id);

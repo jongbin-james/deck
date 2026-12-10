@@ -1,10 +1,10 @@
 {
-  "$comment": "착수 질문의 정본 — HTML 입력 화면(deck intake)과 채팅 선택 창(AskUserQuestion)이 모두 이 파일에서 칸 · 선택지 · 기본값을 가져온다. 칸 이름은 brief.md 앞머리 칸과 같다(예외: mode의 dense는 브리프에 mode: read + density: dense로 쓴다). round: 1(먼저 묻는 것) · 2(그다음) · 0(추론해서 채우고 사후 한 줄 고지). section: basic(입력 화면에 항상 보임) · detail(접힘). recommend: 용도 권장 — 읽는 법은 engine/src/intake-rules.js. notes: 고른 값 조합에 띄우는 안내.",
+  "$comment": "착수 질문의 정본 — 작업 화면의 새 덱 입력(deck studio)과 채팅 선택 창(AskUserQuestion)이 모두 이 파일에서 칸 · 선택지 · 기본값을 가져온다. 칸 이름은 brief.md 앞머리 칸과 같다(예외: mode의 dense는 브리프에 mode: read + density: dense로 쓴다). round: 1(먼저 묻는 것) · 2(그다음) · 0(추론해서 채우고 사후 한 줄 고지). section: basic(입력 화면에 항상 보임) · detail(접힘). recommend: 용도 권장 — 읽는 법은 engine/src/intake-rules.js. notes: 고른 값 조합에 띄우는 안내.",
   "version": 2,
   "fields": [
     { "key": "title", "label": "제목", "type": "text", "required": true, "round": 0, "section": "basic", "placeholder": "예: 2027 물류 통합 제안" },
     { "key": "overview", "label": "개요", "type": "textarea", "required": true, "round": 0, "section": "basic", "brief": "body:개요", "placeholder": "무엇을 왜 누구에게 — 아는 만큼 적어 주세요" },
-    { "key": "files", "label": "자료 첨부", "type": "files", "required": false, "round": 0, "section": "basic", "brief": "inbox", "hint": "엑셀 · PDF · 이전 덱 · 사진 — 로고는 아래 로고 칸에" },
+    { "key": "files", "label": "자료 첨부", "type": "files", "required": false, "round": 0, "section": "basic", "brief": "inbox", "hint": "엑셀, PDF, 이전 덱, 사진을 올려 주세요" },
     {
       "key": "mode", "label": "용도", "type": "choice", "required": true, "round": 1, "section": "basic", "default": "present", "brief": "mode+density",
       "options": [
@@ -13,7 +13,7 @@
         { "value": "dense", "label": "조밀 읽기형", "hint": "서면 제출 · 긴 제안서 — 장마다 표 · 차트 · 근거를 촘촘히" }
       ]
     },
-    { "key": "length", "label": "분량", "type": "number", "required": true, "round": 1, "section": "basic", "default": 10, "min": 3, "max": 80, "hint": "본문 기준 대략의 장 수 — 내용에 맞춰 ±20% 안에서 정합니다. 표지 · 목차 · 간지 · 출처 장은 빼고 셉니다", "unit": "장 내외" },
+    { "key": "length", "label": "분량", "type": "number", "required": true, "round": 1, "section": "basic", "default": 10, "min": 3, "max": 80, "hint": "본문만 센 장 수입니다. 내용에 맞춰 20% 안에서 늘거나 줄어듭니다.", "unit": "장 내외" },
     {
       "key": "size", "label": "사이즈", "type": "choice", "required": true, "round": 1, "section": "basic", "default": "16x9",
       "options": [
@@ -51,7 +51,7 @@
       ],
       "hint": "브랜드 색이 있으면 hex로 — 채팅에서는 주제에 맞는 후보 3개 + 무채색 + 직접 입력"
     },
-    { "key": "brand.logo", "label": "로고", "type": "file", "required": false, "round": 2, "section": "basic", "accept": [".png", ".jpg", ".jpeg"], "brief": "inbox", "hint": "PNG(투명 배경) 권장 — 표지와 맺음 장에 들어갑니다" },
+    { "key": "brand.logo", "label": "로고", "type": "file", "required": false, "round": 2, "section": "basic", "accept": [".png", ".jpg", ".jpeg"], "brief": "inbox", "hint": "표지와 맺음 장에 들어갑니다. 배경이 투명한 PNG가 가장 깔끔합니다." },
     { "key": "audience", "label": "청중", "type": "text", "required": false, "round": 2, "section": "detail", "ask_if": "not_inferable", "placeholder": "예: 고객사 물류팀장 · 구매 담당" },
     { "key": "decision", "label": "원하는 결정", "type": "text", "required": false, "round": 2, "section": "detail", "ask_if": "not_inferable", "placeholder": "예: 다음 달 시범 운영 합의" },
     { "key": "deadline", "label": "마감", "type": "date", "required": false, "round": 0, "section": "detail" },

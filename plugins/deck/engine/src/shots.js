@@ -7,6 +7,34 @@ import { ROOT } from './tokens.js';
 const PY = path.join(ROOT, '.venv/bin/python');
 const SHEET = path.join(ROOT, 'engine/py/contact_sheet.py');
 
+const PDFKIT = `
+ObjC.import('PDFKit'); ObjC.import('AppKit');
+function run(argv) {
+  const [pdf, out, dpi, first, last] = [argv[0], argv[1], Number(argv[2]), Number(argv[3]) || 1, Number(argv[4]) || 0];
+  const doc = $.PDFDocument.alloc.initWithURL($.NSURL.fileURLWithPath(pdf));
+  if (doc.isNil()) throw new Error('PDF를 열지 못했습니다');
+  const n = last || doc.pageCount;
+  for (let i = first; i <= Math.min(n, doc.pageCount); i++) {
+    const page = doc.pageAtIndex(i - 1), box = page.boundsForBox($.kPDFDisplayBoxCropBox), k = dpi / 72;
+    const w = Math.round(box.size.width * k), h = Math.round(box.size.height * k);
+    const rep = $.NSBitmapImageRep.alloc.initWithBitmapDataPlanesPixelsWidePixelsHighBitsPerSampleSamplesPerPixelHasAlphaIsPlanarColorSpaceNameBytesPerRowBitsPerPixel(null, w, h, 8, 4, true, false, $.NSDeviceRGBColorSpace, 0, 0);
+    const ctx = $.NSGraphicsContext.graphicsContextWithBitmapImageRep(rep);
+    $.NSGraphicsContext.saveGraphicsState;
+    $.NSGraphicsContext.setCurrentContext(ctx);
+    $.NSColor.whiteColor.set;
+    $.NSRectFill($.NSMakeRect(0, 0, w, h));
+    const cg = ctx.CGContext;
+    $.CGContextScaleCTM(cg, k, k);
+    page.drawWithBoxToContext($.kPDFDisplayBoxCropBox, cg);
+    $.NSGraphicsContext.restoreGraphicsState;
+    rep.representationUsingTypeProperties($.NSBitmapImageFileTypePNG, $()).writeToFileAtomically(out + '/slide-' + String(i).padStart(2, '0') + '.png', true);
+  }
+}`;
+/** macOS PDFKit으로 그리기(osascript JXA) — poppler 대체 */
+export function pdfKitPngs(pdf, outDir, { dpi = 144, first, last } = {}) {
+  execFileSync('osascript', ['-l', 'JavaScript', '-e', PDFKIT, path.resolve(pdf), path.resolve(outDir), String(dpi), String(first || 1), String(last || 0)]);
+}
+
 /** pdf → outDir/slide-01.png …, 반환: 파일 목록 */
 export function pdfToPngs(pdf, outDir, { dpi = 144, first, last } = {}) {
   fs.mkdirSync(outDir, { recursive: true });
@@ -14,7 +42,13 @@ export function pdfToPngs(pdf, outDir, { dpi = 144, first, last } = {}) {
   const args = ['-png', '-r', String(dpi)];
   if (first) args.push('-f', String(first));
   if (last) args.push('-l', String(last));
-  execFileSync('pdftoppm', [...args, pdf, path.join(outDir, 'slide')]);
+  try {
+    execFileSync('pdftoppm', [...args, pdf, path.join(outDir, 'slide')]);
+  } catch (e) {
+    // poppler가 없는 Mac — macOS에 든 PDFKit으로 그린다. 그 밖에는 그대로 실패(cli가 건너뜀)
+    if (e.code !== 'ENOENT' || process.platform !== 'darwin') throw e;
+    pdfKitPngs(pdf, outDir, { dpi, first, last });
+  }
   // pdftoppm은 자릿수를 장 수에 맞춘다 → slide-01.png로 통일
   const files = fs.readdirSync(outDir).filter((f) => /^slide-\d+\.png$/.test(f));
   return files

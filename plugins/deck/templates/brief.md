@@ -21,7 +21,7 @@ confidential_terms: []   # 웹 검색에 넣으면 안 되는 말 — 미공개 
 
 # 브리프
 
-<!-- 1단계 착수에서 채운다 — 입력 화면(deck intake) 또는 선택 창. 칸 정의의 정본은 templates/intake.schema.json, 검사는 `deck done 1`. -->
+<!-- 1단계 착수에서 채운다 — 작업 화면의 새 덱 입력(deck studio) 또는 선택 창. 칸 정의의 정본은 templates/intake.schema.json, 검사는 `deck done 1`. -->
 
 ## 개요
 <!-- 사용자가 준 설명 그대로 + 왜 지금 이 덱이 필요한가 -->

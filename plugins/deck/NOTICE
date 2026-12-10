@@ -6,7 +6,7 @@ Copyright (c) 2026 jongbin-james — MIT License (LICENSE)
 함께 들어 있는 것
 - engine/vendor/anthropic-pptx/apply_theme.js — Anthropic `skills` 저장소의 pptx 스킬
   Apache License 2.0 (engine/vendor/anthropic-pptx/LICENSE.txt). 고치지 않고 그대로 씁니다(SOURCE.md).
-- intake-ui/dist/intake.html — 착수 입력 화면 한 파일 빌드. 아래가 번들되어 있습니다.
+- studio-ui/dist/studio.html — 작업 화면 한 파일 빌드. 아래가 번들되어 있습니다.
   - Astryx (@astryxdesign/core · @astryxdesign/theme-neutral 0.7.22) — MIT
   - React · React DOM 19.3.1 — MIT
   - StyleX (@stylexjs/stylex 0.19.2) — MIT

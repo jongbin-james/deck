@@ -7,7 +7,7 @@ effort: xhigh
 # 스토리라인
 
 > 배포판 경로 — 이 문서와 references에 나오는 이름은 아래로 읽는다
-> - 엔진 명령 `deck …` = `node "${CLAUDE_PLUGIN_ROOT}/engine/src/cli.js" …` (Bash 작업 폴더 = 사용자 프로젝트, 덱은 그 아래 `decks/`)
+> - 엔진 명령 `deck …` = `node "${CLAUDE_PLUGIN_ROOT}/engine/src/cli.js" …` (Bash 작업 폴더 = 사용자 프로젝트, 덱은 그 아래 `decks/`). 한 번에 하나씩, `cd` · `&&` · `|` 없이 실행하고 덱 파일은 Write · Edit 도구로 쓴다 — 그래야 사용자에게 허용을 묻지 않는다
 > - `DESIGN.md` = 프로젝트 맨 위 `deck-design.md`가 있으면 그것, 없으면 `${CLAUDE_PLUGIN_ROOT}/DESIGN.md` · `templates/` = `${CLAUDE_PLUGIN_ROOT}/templates/`
 > - 다른 스킬의 references = `${CLAUDE_PLUGIN_ROOT}/skills/<스킬>/references/`
 
@@ -21,7 +21,7 @@ effort: xhigh
 4. **장마다** — 핵심구 제목 · 주장 부제 · 근거 사실 ID · 장 유형 · 메모. 먼저 장마다 주장 문장을 쓰고(고스트 덱), 그 문장을 판단이 담긴 핵심구로 줄여 제목에 올리고 문장은 근거 · 수단 · 수치를 더해 부제로 내린다(CP-01 · CP-02). 그다음 근거를 붙인다
 5. **점검** — `deck story`로 제목만, 이어서 제목 + 부제를 위에서 아래로 읽는다(가로 논리). 장마다 근거가 제목을 받치는지(세로 논리)
 6. **핵심 수치표** — 덱에 나오는 숫자 전부. 목차 확인에서 사용자가 이 표로 숫자를 확인한다
-7. `deck lint 02_story/storyline.md` 오류 0 → 메인 자기 점검(`deck story`) → `AskUserQuestion` 「목차 확인」(`make-deck/references/stages.md` 「3단계」)
+7. `deck lint 02_story/storyline.md` 오류 0 → 메인 자기 점검(`deck story`) → `AskUserQuestion` 「목차 확인」(`start/references/stages.md` 「3단계」)
 
 ## SL 원자
 

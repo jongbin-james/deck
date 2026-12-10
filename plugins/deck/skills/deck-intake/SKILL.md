@@ -1,17 +1,17 @@
 ---
 name: deck-intake
-description: 덱 착수 — 무엇을 어떻게 만들지(용도 · 분량 · 사이즈 · 리서치 · 출처 표기 · 로고 · 색) 입력 화면(deck intake) 또는 선택 창 1~2회로 받아 brief.md를 채우고, 더 받으면 좋은 자료를 한 번에 알린다. 1단계 착수 때, 「발표 자료 만들어야 해」「IR 덱 준비」「제안서 PPT」처럼 새 덱 이야기가 나올 때
+description: 덱 착수 — 작업 화면에서 받은 입력으로 brief.md의 남은 칸을 채우고 더 받으면 좋은 자료를 고른다. 화면 없이 할 때는 용도 · 분량 · 사이즈 · 리서치 · 출처 표기 · 로고 · 색을 선택 창 1~2회로 받는다. start 흐름의 1단계에서 부른다(새 덱 이야기가 나오면 start부터)
 effort: high
 ---
 
 # 착수
 
 > 배포판 경로 — 이 문서와 references에 나오는 이름은 아래로 읽는다
-> - 엔진 명령 `deck …` = `node "${CLAUDE_PLUGIN_ROOT}/engine/src/cli.js" …` (Bash 작업 폴더 = 사용자 프로젝트, 덱은 그 아래 `decks/`)
+> - 엔진 명령 `deck …` = `node "${CLAUDE_PLUGIN_ROOT}/engine/src/cli.js" …` (Bash 작업 폴더 = 사용자 프로젝트, 덱은 그 아래 `decks/`). 한 번에 하나씩, `cd` · `&&` · `|` 없이 실행하고 덱 파일은 Write · Edit 도구로 쓴다 — 그래야 사용자에게 허용을 묻지 않는다
 > - `DESIGN.md` = 프로젝트 맨 위 `deck-design.md`가 있으면 그것, 없으면 `${CLAUDE_PLUGIN_ROOT}/DESIGN.md` · `templates/` = `${CLAUDE_PLUGIN_ROOT}/templates/`
 > - 다른 스킬의 references = `${CLAUDE_PLUGIN_ROOT}/skills/<스킬>/references/`
 
-칸 · 선택지 · 기본값 · 용도 권장 규칙(recommend)의 정본은 `templates/intake.schema.json`이다. 입력 화면과 선택 창은 같은 칸을 묻는다. 권장값 계산은 `engine/src/intake-rules.js`(화면과 같은 함수).
+칸 · 선택지 · 기본값 · 용도 권장 규칙(recommend)의 정본은 `templates/intake.schema.json`이다. 작업 화면의 새 덱 입력과 선택 창은 같은 칸을 묻는다. 권장값 계산은 `engine/src/intake-rules.js`(화면과 같은 함수).
 
 ## 질문 원칙
 
@@ -19,13 +19,15 @@ effort: high
 - 자유 입력이 필요한 것(제목 · 개요 · hex · 금지어)은 선택지에 추론안을 두고 나머지는 「Other」로 받는다
 - 사용자가 이미 준 것(설명 · 파일 · 링크 · 이전 덱)에서 채울 수 있는 칸은 묻지 않는다 — 추론해서 채우고 사후에 한 줄로 알린다
 
-## 입력 방식 고르기
+## 화면에서 받은 입력
 
-- **입력 화면** — 개요 · 자료를 거의 주지 않았거나 사용자가 화면을 원하면 `deck init <slug>` 뒤 `deck intake`를 **백그라운드로**(Bash `run_in_background`) 실행한다. 유형을 알면 init에 `--type`으로 넘긴다 — 화면이 용도 권장에 쓴다. 브라우저가 열리고, 사용자가 제출하면 명령이 끝나며 알림이 온다(기다리는 동안 폴링하지 않는다). 제출되면 brief.md 앞머리(조밀 읽기형은 `mode: read` + `density: dense`, 로고는 `brand.logo`) · 「개요」 · 「받은 자료」와 intake.json · 00_inbox가 채워져 있다 → 「brief.md 다듬기」로
-  - 로고 칸을 비웠는데 받은 자료에 로고로 보이는 파일이 있으면 「받은 자료 살피기」대로 `AskUserQuestion` 「로고」로 한 번 확인한다
-  - 브라우저를 열 수 없는 환경(원격 · SSH)이거나 「제출 없이 끝났습니다」가 나오면 선택 창으로 대신한다
-  - 리서치가 none이 아닌데 검색 금지어가 비어 있으면 `AskUserQuestion` 「검색 금지어」로 한 번 확인한다(입력 화면에서는 빈칸으로 넘어갈 수 있어서)
-- **선택 창** — 그 밖에는 아래 두 번의 질문으로
+작업 화면의 새 덱 입력이 오면 brief.md 앞머리(조밀 읽기형은 `mode: read` + `density: dense`, 로고는 `brand.logo`) · 「개요」 · 「받은 자료」와 intake.json · 00_inbox가 채워져 있다 → 바로 「brief.md 다듬기」로. 선택 창 질문은 하지 않는다.
+
+- 로고 칸을 비웠는데 받은 자료에 로고로 보이는 파일이 있으면 「받은 자료 살피기」대로 `AskUserQuestion` 「로고」로 한 번 확인한다
+- 검색 금지어는 화면이 필수로 받는다(리서치를 고른 경우) — 비어 있으면 사용자가 「없음」을 고른 것이다
+- 화면에서 「받은 자료만」을 골랐는데 조사로 바꿔야 하면(개요에 조사를 부탁했거나 쓸 숫자가 없을 때) 「리서치」와 「검색 금지어」를 한 번에 묻는다. 금지어가 없다고 하면 `deck done 1 --confirm "금지어 없음 확인"`
+
+아래 「받은 자료 살피기」의 색 · 로고 찾기와 「선택 창 질문」은 화면 없이 할 때 쓴다.
 
 ## 받은 자료 살피기(선택 창 전에)
 

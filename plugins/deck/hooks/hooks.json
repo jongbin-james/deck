@@ -1,12 +1,25 @@
 {
-  "description": "deck — 진행 상태 알림 · 산출물과 진행 기록 보호 · 검색 금지어 차단 · 덱 파일 린트",
+  "description": "deck — 진행 상태 알림 · 산출물과 진행 기록 보호 · 검색 금지어 차단 · 덱 파일 린트 · 작업 화면 연결",
   "hooks": {
     "SessionStart": [
       { "hooks": [ { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hook-progress.mjs", "--plugin"] } ] }
     ],
     "PreToolUse": [
       { "matcher": "Write|Edit|MultiEdit|NotebookEdit|Bash|PowerShell", "hooks": [ { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hook-guard.mjs"] } ] },
-      { "matcher": "WebSearch|WebFetch", "hooks": [ { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hook-secret.mjs"] } ] }
+      { "matcher": "WebSearch|WebFetch", "hooks": [ { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hook-secret.mjs"] } ] },
+      { "matcher": "AskUserQuestion", "hooks": [ { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hook-studio.mjs", "ask"], "timeout": 86400, "statusMessage": "브라우저에서 답해 주세요" } ] }
+    ],
+    "PermissionRequest": [
+      { "hooks": [ { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hook-studio.mjs", "permission"], "timeout": 86400 } ] }
+    ],
+    "Stop": [
+      { "hooks": [ { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hook-studio.mjs", "stop"], "timeout": 10 } ] }
+    ],
+    "StopFailure": [
+      { "hooks": [ { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hook-studio.mjs", "stop"], "timeout": 10 } ] }
+    ],
+    "SessionEnd": [
+      { "hooks": [ { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hook-studio.mjs", "stop"], "timeout": 10 } ] }
     ],
     "PostToolUse": [
       { "matcher": "Write|Edit|MultiEdit", "hooks": [ { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hook-lint.mjs"], "timeout": 90 } ] }

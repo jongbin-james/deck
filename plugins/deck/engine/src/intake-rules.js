@@ -1,4 +1,4 @@
-// 착수 규칙 — 입력 화면(intake-ui, 브라우저)과 엔진(intake.js · cli)이 같이 쓰는 순수 함수. import 없음(화면 번들에 들어간다).
+// 착수 규칙 — 작업 화면(studio-ui, 브라우저)과 엔진(intake.js · cli)이 같이 쓰는 순수 함수. import 없음(화면 번들에 들어간다).
 // 표 값의 정본은 templates/intake.schema.json(recommend · notes). 여기는 읽는 법만 둔다.
 
 /** 제목 · 개요 낱말로 덱 유형 짐작 — 가장 많이 맞은 유형, 없으면 '' */

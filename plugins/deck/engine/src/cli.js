@@ -269,29 +269,27 @@ const COMMANDS = {
   },
 
   // ── 하네스: 덱 만들기 · 진행 상태 ─────────────────────
-  /** 착수 입력 화면 — 로컬 서버로 띄우고 제출 한 번을 기다린다(Claude는 백그라운드로 실행) */
-  async intake(pos, flags) {
-    const { startIntake, openBrowser, SCHEMA_PATH } = await import('./intake.js');
-    const deckDir = resolveDeck(pos[0]);
-    const timeoutMin = Number(flags.timeout) || 60;
-    const s = await startIntake({ deckDir, timeoutMs: timeoutMin * 60 * 1000 });
-    console.log(`입력 화면: ${s.url}`);
-    if (!flags['no-open'] && !openBrowser(s.url)) console.log('  브라우저를 열지 못했습니다 — 위 주소를 직접 여세요');
-    console.log(`  제출을 기다립니다(최대 ${timeoutMin}분). 제출하면 brief.md · 00_inbox를 채우고 끝납니다`);
-    const r = await s.done;
-    if (!r.submitted) {
-      console.log(`제출 없이 끝났습니다(${r.reason === 'timeout' ? '시간 초과' : '닫힘'}) — 선택 창으로 착수하거나 deck intake를 다시 실행하세요`);
+  /** 작업 화면 — 시작부터 다운로드까지 브라우저에서. 서버는 따로 떠 있고 이 명령은 바로 끝난다 */
+  async studio(pos, flags) {
+    const S = await import('./studio/launch.js');
+    if (flags.serve) {
+      await S.serve(PROJECT);
+      return new Promise(() => {}); // 서버가 스스로 끝낸다
+    }
+    if (flags.stop) {
+      console.log((await S.stop(PROJECT)) ? '작업 화면을 닫았습니다' : '켜진 작업 화면이 없습니다');
+      return 0;
+    }
+    const text = (k) => (typeof flags[k] === 'string' ? flags[k] : '');
+    const r = await S.launch(PROJECT, { open: !flags['no-open'], defaults: { title: text('title'), overview: text('overview'), accent: text('accent'), size: text('size') } });
+    if (!r.ok) {
+      console.log(`작업 화면을 쓰지 않습니다 — ${r.reason === 'ssh' ? '원격(SSH) 접속이라 이 컴퓨터의 브라우저를 열 수 없습니다' : r.reason}`);
+      console.log('  같은 질문을 터미널 선택 창으로 묻고 진행합니다(start 스킬 「화면 없이」)');
       return 1;
     }
-    const v = r.values;
-    console.log(`제출 받음: ${path.relative(PROJECT, path.join(deckDir, 'brief.md'))} · intake.json`);
-    const { intakeNotes } = await import('./intake-rules.js');
-    const schema = JSON.parse(fs.readFileSync(SCHEMA_PATH, 'utf8'));
-    const label = (k) => schema.fields.find((f) => f.key === k)?.options?.find((o) => o.value === v[k])?.label || v[k];
-    const unit = schema.fields.find((f) => f.key === 'length')?.unit || '장';
-    console.log(`  ${v.title} · ${label('mode')} · ${label('size')} · 본문 ${v.length}${unit} · 리서치 ${label('research')} · 출처 ${label('citations')} · 포인트 컬러 ${v['brand.accent'] || '무채색'} · 로고 ${v['brand.logo'] || '없음'}`);
-    for (const n of intakeNotes(schema, v)) console.log(`  안내: ${n}`);
-    console.log(`  자료 ${r.files.length}개${r.files.length ? `: ${r.files.join(', ')}` : ''}`);
+    console.log(`작업 화면: ${r.url}`);
+    console.log(`  ${flags['no-open'] ? '위 주소를 브라우저에서 여세요' : r.reused ? '켜져 있던 화면을 이어받아 새 탭으로 열었습니다' : '브라우저에 열었습니다'}. 이제부터 AskUserQuestion 질문은 이 화면에 뜨고 답도 거기서 옵니다`);
+    console.log('  다음: header 「시작」으로 한 번 묻습니다');
     return 0;
   },
 
@@ -375,8 +373,11 @@ const COMMANDS = {
       return 0;
     }
     const t = pos[0];
-    const single = t && fs.existsSync(path.resolve(t)) && fs.statSync(path.resolve(t)).isFile();
-    const results = single ? [L.lintFile(path.resolve(t))] : L.lintDeck(resolveDeck(t)).results;
+    // 파일은 지금 폴더 기준, 없으면 현재 덱 기준(`deck lint 02_story/storyline.md`)
+    const isFile = (f) => fs.existsSync(f) && fs.statSync(f).isFile();
+    const inDeck = () => path.join(resolveDeck(), t);
+    const single = t && (isFile(path.resolve(t)) ? path.resolve(t) : /\.(md|ya?ml)$/.test(t) && isFile(inDeck()) ? inDeck() : '');
+    const results = single ? [L.lintFile(single)] : L.lintDeck(resolveDeck(t)).results;
     const errors = results.reduce((a, r) => a + r.errors, 0);
     if (flags.json) {
       console.log(JSON.stringify(single ? results[0] : results, null, 1));
@@ -393,8 +394,24 @@ const COMMANDS = {
     return errors ? 1 : 0;
   },
 
-  /** 스토리라인 제목만 차례로 — 가로 논리 점검 · 목차 확인 질문용 */
+  /** 스토리라인 제목만 차례로 — 가로 논리 점검 · 목차 확인 질문용. apply: 화면에서 고친 목차를 그대로 옮김 */
   async story(pos) {
+    if (pos[0] === 'apply') {
+      const P = await import('./progress.js');
+      const { applyStoryReview } = await import('./story-apply.js');
+      if (!pos[1]) throw new Error('사용: deck story apply <05_qa/review/story-N.json> [덱]');
+      const deck = resolveDeck(pos[2]);
+      const { file, review } = P.loadReview(deck, pos[1]);
+      const r = applyStoryReview(deck, review, file, P.gateHash(deck, '목차'));
+      if (r.already) {
+        console.log(`이미 옮긴 파일입니다(${r.at})`);
+        return 0;
+      }
+      console.log(`목차에 옮김: 글 ${r.changed.edited.length}장${r.changed.edited.length ? `(${r.changed.edited.join(', ')})` : ''} · 자리 ${r.changed.moved.length}장${r.changed.moved.length ? `(${r.changed.moved.join(', ')})` : ''} · 뺀 장 ${r.changed.removed.length}개${r.changed.removed.length ? `(${r.changed.removed.join(', ')})` : ''}`);
+      if (r.changed.edited.length) console.log('  사용자가 고친 제목 · 부제는 「- 고정:」 줄로 표시했습니다 — 뒤 단계에서도 그대로 씁니다');
+      if (r.staleNumbers.length) console.log(`  뺀 장에만 쓰던 핵심 수치 ${r.staleNumbers.length}줄이 남았습니다 — 표에서 지우세요:\n${r.staleNumbers.map((l) => `    ${l}`).join('\n')}`);
+      return 0;
+    }
     const { parseStoryline } = await import('./lint.js');
     const deck = resolveDeck(pos[0]);
     const f = path.join(deck, '02_story', 'storyline.md');
@@ -440,6 +457,22 @@ const COMMANDS = {
       console.log(`${r.id} 기록 · 복귀점 ${r.back}단계 — deck reopen ${r.back} --reason "${r.id}"`);
       return 0;
     }
+    if (sub === 'import') {
+      const deck = resolveDeck(pos[2]);
+      if (!pos[1]) throw new Error('사용: deck feedback import <05_qa/review/파일.json> --types copy,design,… [덱]');
+      if (typeof flags.types !== 'string') {
+        const items = P.reviewItems(deck, P.loadReview(deck, pos[1]).review);
+        items.forEach((i, k) => console.log(`${k + 1}. ${i.no != null ? `${i.no}장 ` : ''}${i.slide || '덱 전체'}${i.target ? ` [${i.target.id}]` : ''} — ${i.text}`));
+        console.log(`의견 ${items.length}개 — 차례대로 종류를 정해 --types copy|design|logic|fact(쉼표로) 로 다시 실행하세요`);
+        return 0;
+      }
+      const r = P.feedbackImport(deck, pos[1], flags.types.split(',').map((x) => x.trim()).filter(Boolean));
+      if (r.already) console.log('이미 기록한 의견 파일입니다 — 지난 번호:');
+      for (const x of r.rows) console.log(`${x.id} ${x.slide || '-'} ${x.type} — ${x.text}`);
+      const back = Math.min(...r.rows.map((x) => x.back));
+      console.log(`복귀점 ${back}단계(가장 앞) — 그 단계가 끝나 있으면 deck reopen ${back} --reason "${r.rows.map((x) => x.id).join(', ')}"`);
+      return 0;
+    }
     if (sub === 'close' || sub === 'reject') {
       const L = await import('./lessons.js');
       const str = (k) => (typeof flags[k] === 'string' ? flags[k] : '');
@@ -453,7 +486,7 @@ const COMMANDS = {
       for (const i of items) console.log(`${i.id} [${i.status}] ${i.slide || '-'} ${i.type} — ${i.text}`);
       return 0;
     }
-    throw new Error('사용: deck feedback add "내용" --type copy|design|logic|fact [--slide s03] · close FB-01 --note "…" --lesson L-01|--once "사유" · reject FB-01 --note "…" · list');
+    throw new Error('사용: deck feedback add "내용" --type copy|design|logic|fact [--slide s03] · import <의견 파일> --types … · close FB-01 --note "…" --lesson L-01|--once "사유" · reject FB-01 --note "…" · list');
   },
 
   // ── 교훈 원장 · 좋은 예시(학습 고리) ─────────────────────
@@ -604,11 +637,12 @@ const HELP = `사용: deck <명령> [인자] [덱] [옵션]   (덱을 빼면 dec
 
 덱·진행
   init <slug> [--type ir|proposal|report|strategy|training|product] [--title "…"]
-  intake [덱] [--no-open] [--timeout 분]  착수 입력 화면(브라우저)을 띄우고 제출 한 번을 기다림 → brief.md · 00_inbox
+  studio [--title "…"] [--overview "…"] [--accent hex] [--size 16x9|4x3|a4] [--no-open] [--stop]
+                          작업 화면(브라우저)을 띄움 — 입력 · 질문 · 목차와 시안 확인 · 다운로드가 모두 여기서. 준 값은 새 덱 화면에 미리 채움
   use <덱> · progress [--stages|--all] · done N [--confirm "사유"] · reopen N --reason "…"
   wait "무엇" · received "무엇" · note "한 줄"
 리서치·검사
-  facts check|merge · story · lint [파일] [--rules] [--json] · patterns [--json] · icons [영어 낱말] [--limit N]
+  facts check|merge · story · story apply <의견 파일>(화면에서 고친 목차를 옮김) · lint [파일] [--rules] [--json] · patterns [--json] · icons [영어 낱말] [--limit N]
   logo ink <PNG> [--color FFFFFF]                  로고 가공본(잉크색 · 흰색)을 같은 폴더에 새 파일로 — 바탕에 묻히는 로고(DS-37)
 만들기
   render [--force] [--timeout 초] [--no-query]   작업본(04_out/work)에 덮어씀 = build → pdf → shots → check
@@ -617,6 +651,7 @@ const HELP = `사용: deck <명령> [인자] [덱] [옵션]   (덱을 빼면 dec
   build · pdf · shots · check [--version work|vN]  render를 나눠서
 피드백
   feedback add "내용" --type copy|design|logic|fact [--slide sNN] · feedback list
+  feedback import <05_qa/review/파일> --types …   화면에서 남긴 의견을 한 번에 기록(--types 없이 부르면 목록만)
   feedback close FB-01 --note "…" --lesson L-01|--once "사유" · feedback reject FB-01 --note "…"
 학습(재발 방지)
   lessons [--checklist] [--type design,copy] · lessons check · lessons find 낱말… · lessons layers

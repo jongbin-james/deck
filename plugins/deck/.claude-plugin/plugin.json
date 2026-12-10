@@ -1,7 +1,7 @@
 {
   "name": "deck",
   "displayName": "Deck — 한국어 발표 자료 만들기",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "개요와 자료를 주면 몇 가지만 묻고 목차 → 시안 → 수정까지 이어서, 네이티브 차트가 살아 있는 PPTX와 PDF를 만듭니다.",
   "author": {
     "name": "jongbin-james",
