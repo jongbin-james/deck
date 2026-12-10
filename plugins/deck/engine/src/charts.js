@@ -208,16 +208,61 @@ export function comboScales(barValues, lineValues) {
 }
 
 /** 강조 대상 찾기: 범주 이름/번호 또는 계열 이름/번호 */
+export const NO_HIGHLIGHT = 'none';
+
 export function indexOf(list, key, fallback) {
   if (key == null) return fallback;
+  if (key === NO_HIGHLIGHT) return -1; // 강조 없음 — 다른 곳(주인공 카드)이 강조를 가진 장(DS-01)
   const i = list.findIndex((v) => String(v) === String(key));
   if (i >= 0) return i;
   if (Number.isInteger(key) && key >= 0 && key < list.length) return key;
   return fallback;
 }
 
+/** 계열 · 조각 색: 강조 하나만 강조색, 나머지는 맥락색을 차례로(강조 자리는 건너뜀). hi < 0이면 모두 맥락색 */
+const toneAt = (i, hi, accent, ctx) => (i === hi ? accent : ctx[(hi < 0 || i < hi ? i : i - 1) % ctx.length]);
+
+/**
+ * 차트 강조가 가리키는 것 { label, values } — 강조 예산(DS-01)이 주인공 카드의 숫자와 대조한다. 강조가 없으면 null
+ * values = 강조 막대(점 · 조각)의 값, 강조가 계열이면 그 계열의 값 전부. 도넛 · 트리맵은 비중(%)도 화면에 나오므로 넣는다
+ */
+export function chartAccent(ch) {
+  const t = ch.type || 'bar';
+  if (ch.highlight === NO_HIGHLIGHT) return null;
+  const nums = (a) => a.map(Number).filter(Number.isFinite);
+  if (t === 'venn') return { label: ch.overlap?.label || '겹침', values: nums([ch.overlap?.value]) };
+  if (t === 'sankey') {
+    if (ch.highlight == null) return null;
+    const name = String(ch.highlight);
+    const sum = (k) => (ch.links || []).filter((l) => String(l[k]) === name).reduce((a, l) => a + (Number(l.value) || 0), 0);
+    return { label: name, values: nums([sum('from'), sum('to'), ...(ch.links || []).filter((l) => String(l.from) === name || String(l.to) === name).map((l) => l.value)]).filter((v) => v > 0) };
+  }
+  const cats = (ch.categories || []).map(String);
+  const series = ch.series || [];
+  if (!series.length) return null;
+  const byCat = (fallback, rows = series) => {
+    const i = indexOf(cats, ch.highlight, fallback);
+    if (i < 0) return null;
+    const values = nums(rows.map((s) => s.values?.[i]));
+    if (t === 'doughnut' || t === 'treemap') {
+      const total = nums(rows[0].values).reduce((a, b) => a + b, 0);
+      if (total > 0) values.push((Number(rows[0].values[i]) / total) * 100);
+    }
+    return { label: cats[i], values };
+  };
+  const bySeries = (i) => (i < 0 || !series[i] ? null : { label: series[i].name, values: nums(series[i].values) });
+  if (['progress', 'slope', 'treemap', 'scatter', 'bubble'].includes(t)) return byCat(-1);
+  if (t === 'funnel') return byCat(cats.length - 1);
+  if (t === 'waterfall') return byCat(cats.length - 1);
+  if (t === 'doughnut') return byCat(0);
+  if (t === 'combo') return bySeries(series.findIndex((s) => s.axis === 'secondary' || s.kind === 'line'));
+  if ((t === 'bar' || t === 'bar-h') && series.length === 1) return byCat(cats.length - 1);
+  return bySeries(indexOf(series.map((s) => s.name), ch.highlight, 0));
+}
+
 /**
  * spec = { type, categories, series:[{name, values, axis?}], highlight, format, labels }
+ * highlight: 범주 또는 계열 이름(번호) · 비우면 기본 자리 · none이면 강조 없음
  * 반환: { type, data, options, labelPlan: [{ show, color }] (계열 순서), warnings[] }
  */
 export function chartArgs(tokens, spec, size) {
@@ -367,7 +412,7 @@ export function chartArgs(tokens, spec, size) {
       }
       if (axisMax > 0) opts.valAxisMaxVal = r6(axisMax);
       // 묶음 막대: 이웃 계열 막대의 값 라벨 사이가 label-gap 이상 되게 계열 막대 사이(overlap 음수)를 벌린다.
-      // 라벨이 막대 폭보다 넓으면 막대 폭 %(cluster-gap)만으로는 「27.2 26.3」처럼 붙는다(v7 s39)
+      // 라벨이 막대 폭보다 넓으면 막대 폭 %(cluster-gap)만으로는 「12.3 45.6」처럼 붙는다
       if (series.length > 1) {
         const S = series.length;
         let x = (tokens.fm.chart['cluster-gap'] ?? 0) / 100; // 계열 막대 사이 / 막대 폭
@@ -396,6 +441,25 @@ export function chartArgs(tokens, spec, size) {
         opts.barOverlapPct = -Math.min(100, Math.ceil(x * 100 - 1e-9)); // 반올림으로 간격이 줄지 않게 올림
       }
     }
+    // 누적 막대: 조각 안(ctr) 라벨이 막대 폭 방향으로도 들어가야 한다 — 좁은 칸에 범주가 많으면 「1,234」가 막대 밖으로
+    // 넘쳐 흰 글자가 바탕에 묻힌다(백테스트 R2 s09). 범주 사이를 줄여 막대를 넓히고, 그래도 넘는 값이 있는 계열은 라벨을 모두 숨긴다
+    // — 몇 개만 남으면 빠뜨린 것처럼 보인다(블라인드 채점 C s02). 폭 쪽은 좌우에 이웃 글이 없어 라벨 자리의 절반이면 된다
+    const tooWide = new Set(); // 라벨을 모두 숨길 계열 번호
+    if (showLabels && stacked && size?.w && size?.h) {
+      const catLen = ((horizontal ? size.h : size.w) * 0.9) / cats.length; // 묶음 막대와 같은 어림값
+      // 가로 막대는 막대 폭 방향이 글자 높이다 — 줄 높이(위아래 빈칸 포함)로 재면 멀쩡히 들어가던 라벨이 통째로 사라진다(회고 5회차)
+      const across = (v) => (horizontal ? body.size : labelW(v)) + room / 2;
+      const wants = series.map((se) => Math.max(0, ...se.values.filter((raw) => Number(raw) > 0).map(across)));
+      const want = Math.max(0, ...wants);
+      const G0 = opts.barGapWidthPct / 100;
+      if (want > 0 && catLen / (1 + G0) < want) {
+        const G = Math.max(0.2, catLen / want - 1);
+        if (G < G0) opts.barGapWidthPct = Math.floor(G * 100 + 1e-9);
+      }
+      const barW = catLen / (1 + opts.barGapWidthPct / 100);
+      wants.forEach((x, i) => { if (x > barW) tooWide.add(i); });
+      if (tooWide.size) warnings.push(`누적 막대가 좁아 값 라벨이 막대 폭을 넘습니다 — 「${[...tooWide].map((i) => series[i].name).join(' · ')}」 라벨을 모두 숨겼습니다. 차트 칸을 넓히거나 범주를 줄이세요(DS-35)`);
+    }
     const plan = [];
     if (single) {
       const hi = indexOf(cats, spec.highlight, cats.length - 1);
@@ -403,7 +467,7 @@ export function chartArgs(tokens, spec, size) {
       plan.push({ show: showLabels, color: ink });
     } else {
       const hi = indexOf(series.map((s) => s.name), spec.highlight, 0);
-      opts.chartColors = series.map((_, i) => (i === hi ? accent : ctx[(i < hi ? i : i - 1) % ctx.length]));
+      opts.chartColors = series.map((_, i) => toneAt(i, hi, accent, ctx));
       // 누적 막대: 가장 큰 막대 합의 7% 미만 조각, 또는 조각 길이가 라벨 + 라벨 자리보다 짧은 조각은 라벨을 숨긴다(DS-35)
       const maxTotal = Math.max(...totals, 1);
       const scale = t === 'stacked-100' ? 100 : maxTotal;
@@ -411,7 +475,7 @@ export function chartArgs(tokens, spec, size) {
       series.forEach((s, i) => plan.push({
         show: showLabels,
         color: stacked && i === hi ? onAccent : ink,
-        hide: stacked ? s.values.map((v, j) => (tooThin(v) ? j : -1)).filter((j) => j >= 0) : [],
+        hide: stacked ? s.values.map((v, j) => (tooWide.has(i) || tooThin(v) ? j : -1)).filter((j) => j >= 0) : [],
       }));
     }
     if (horizontal) {
@@ -429,7 +493,7 @@ export function chartArgs(tokens, spec, size) {
     // 축 최댓값을 정해 두어 마지막 점의 띠 두께를 알 수 있다 — 라벨 높이보다 얇은 띠는 라벨을 숨긴다(이웃 라벨과 겹침)
     if (!size?.w || !size?.h) throw new Error('area는 차트 크기(size)가 필요합니다');
     const hi = indexOf(series.map((s) => s.name), spec.highlight, 0);
-    const colors = series.map((_, i) => (i === hi ? accent : ctx[(i < hi ? i : i - 1) % ctx.length]));
+    const colors = series.map((_, i) => toneAt(i, hi, accent, ctx));
     const last = cats.length - 1;
     const totals = cats.map((_, j) => series.reduce((a, s) => a + (Number(s.values[j]) || 0), 0));
     const sc = niceScale(series.length > 1 ? totals : series[0].values);
@@ -539,7 +603,7 @@ export function chartArgs(tokens, spec, size) {
     const hi = indexOf(series.map((s) => s.name), spec.highlight, 0);
     const opts = {
       ...common,
-      chartColors: series.map((_, i) => (i === hi ? accent : ctx[(i < hi ? i : i - 1) % ctx.length])),
+      chartColors: series.map((_, i) => toneAt(i, hi, accent, ctx)),
       lineSize: tokens.fm.stroke.data,
       lineDataSymbol: 'circle',
       lineDataSymbolSize: 5,
@@ -547,7 +611,7 @@ export function chartArgs(tokens, spec, size) {
       dataLabelPosition: 't',
       showLegend: false,
     };
-    const plan = series.map((_, i) => ({ show: showLabels && i === hi, color: ink }));
+    const plan = series.map((_, i) => ({ show: showLabels && i === Math.max(hi, 0), color: ink }));
     const legend = series.length > 1 ? series.map((s, i) => ({ name: s.name, color: opts.chartColors[i], kind: 'line' })) : [];
     return { type: 'line', data, options: opts, labelPlan: plan, warnings, legend };
   }
@@ -558,6 +622,7 @@ export function chartArgs(tokens, spec, size) {
     if (lineIdx < 0) throw new Error('combo 차트에는 axis: secondary인 선 계열이 하나 필요합니다');
     const bars = series.filter((_, i) => i !== lineIdx);
     const line = series[lineIdx];
+    const lineColor = spec.highlight === NO_HIGHLIGHT ? c('ink-2') : accent;
     const fmtBars = spec.format || autoFormat(bars.map((s) => s.values));
     const fmtLine = line.format || autoFormat([line.values]);
     const sc = comboScales(bars.map((s) => s.values), line.values);
@@ -575,7 +640,7 @@ export function chartArgs(tokens, spec, size) {
       {
         type: 'line',
         data: [{ name: line.name, labels: cats, values: line.values }],
-        options: { chartColors: [accent], lineSize: tokens.fm.stroke.data, lineDataSymbol: 'circle', lineDataSymbolSize: 5, secondaryValAxis: true, secondaryCatAxis: true, showValue: showLabels, dataLabelPosition: 't', dataLabelFormatCode: fmtLine },
+        options: { chartColors: [lineColor], lineSize: tokens.fm.stroke.data, lineDataSymbol: 'circle', lineDataSymbolSize: 5, secondaryValAxis: true, secondaryCatAxis: true, showValue: showLabels, dataLabelPosition: 't', dataLabelFormatCode: fmtLine },
       },
     ];
     const opts = {
@@ -588,7 +653,7 @@ export function chartArgs(tokens, spec, size) {
       catAxes: [{ catAxisTitle: '' }, { catAxisHidden: true }],
     };
     const plan = [...bars.map(() => ({ show: showLabels, color: ink })), { show: showLabels, color: ink }];
-    const legend = [...bars.map((s, i) => ({ name: s.name, color: ctx[i % ctx.length], kind: 'box' })), { name: line.name, color: accent, kind: 'line' }];
+    const legend = [...bars.map((s, i) => ({ name: s.name, color: ctx[i % ctx.length], kind: 'box' })), { name: line.name, color: lineColor, kind: 'line' }];
     return { type: types, data: null, options: opts, labelPlan: plan, warnings, legend };
   }
 
@@ -606,7 +671,7 @@ export function chartArgs(tokens, spec, size) {
     ...common,
     holeSize: 72,
     firstSliceAng: 0,
-    chartColors: cats.map((_, i) => (i === hi ? accent : ctx[(i < hi ? i : i - 1) % ctx.length])),
+    chartColors: cats.map((_, i) => toneAt(i, hi, accent, ctx)),
     showValue: false,
     showPercent: false,
     showLegend: true,
@@ -620,6 +685,6 @@ export function chartArgs(tokens, spec, size) {
     options: opts,
     labelPlan: [{ show: false, color: ink }],
     warnings,
-    center: { share: Math.round((s.values[hi] / total) * 100), label: cats[hi] },
+    center: { share: Math.round((s.values[Math.max(hi, 0)] / total) * 100), label: cats[Math.max(hi, 0)] },
   };
 }

@@ -9,7 +9,7 @@ export const agenda = {
   sparse: true, // 본문 아래 빈칸 검사(DS-41)에서 뺀다 — 목차는 주인공을 받치는 장이 아니다(4단계 시안 완료 조건이 DS-41 0)
   summary: '목차: 챕터 2–6개를 기둥으로 — 번호 · 챕터 이름 · 절 목록(챕터당 12개까지). 지금 챕터 하나를 강조(선택)',
   budget: [
-    'chapters: 2–6개 { number: "01", title, sections: [ "1.1 그룹사 소개", … ] }',
+    'chapters: 2–6개 { number: "01", title, sections: [ "1.1 회사 소개", … ] }',
     'title: 챕터 이름 2줄 이내 · sections: 한 줄씩(넘치면 절 글자를 caption으로 줄임)',
     'highlight: 강조할 챕터 번호(0부터) — 옅은 강조 면',
   ],

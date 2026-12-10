@@ -110,10 +110,30 @@ export function footnoteTracker(store, deckOrder, issues, where) {
   };
 }
 
+/**
+ * 출처 표기 안 함(deck.citations: none) — 사실 ID · 출처 연결은 그대로 검사하고(RS-01 · AT-16), 화면에는 번호 · 출처 줄을 그리지 않는다.
+ * 덱 출처 목록에도 넣지 않는다(출처 장 없음)
+ */
+export function silentTracker(store, issues, where) {
+  const check = footnoteTracker(store, [], issues, where);
+  return {
+    ref(factId) {
+      check.use(factId);
+      return null;
+    },
+    use(factId) {
+      check.use(factId);
+    },
+    line: () => '',
+    count: 0,
+  };
+}
+
 // ── 챕터 번호 출처(deck.citations: chapter) ─────────────────────────────
 // 라벨 「챕터-순번」(예: 2-3). 키 = 챕터 × 출처 × 사실 종류 — 같은 챕터 안 같은 출처는 같은 번호이되,
 // 집계와 추정이 섞이면 번호를 나눠 출처 표의 「구분」 칸이 하나로 읽히게 한다.
 // 챕터 0(목차 앞 · 요약 장)은 본문에서 같은 키가 받은 라벨을 다시 쓰고, 없을 때만 0-n.
+// 번호 매긴 섹션이 하나도 없는 덱(flat)은 챕터 없이 처음 나온 차례로 1 · 2 · 3.
 
 export const KIND_LABEL = { fact: '원자료', derived: '집계', estimate: '추정', internal: '내부 자료' };
 
@@ -125,7 +145,7 @@ export function chapterOf(s) {
   return m ? Number(m[1]) : 0;
 }
 
-export function chapterRegistry(store) {
+export function chapterRegistry(store, { flat = false } = {}) {
   const entries = new Map(); // key → { key, ch, sid, type, n, facts:Set, label }
   const perCh = new Map();
   let done = false;
@@ -143,10 +163,11 @@ export function chapterRegistry(store) {
     const n = (perCh.get(e.ch) || 0) + 1;
     perCh.set(e.ch, n);
     e.n = n;
-    e.label = `${e.ch}-${n}`;
+    e.label = flat ? String(n) : `${e.ch}-${n}`;
   }
   return {
     entries,
+    flat,
     /** 장 하나의 추적기 — footnoteTracker와 같은 모양(ref · use · line · count) */
     tracker(s, issues) {
       const ch = chapterOf(s);
@@ -170,7 +191,7 @@ export function chapterRegistry(store) {
           entries.set(k, e);
         }
         e.facts.add(String(factId));
-        if (ch > 0 || done) assign(e); // 본문은 처음 나온 차례로 바로 번호. 챕터 0은 finalize 뒤에
+        if (flat || ch > 0 || done) assign(e); // 본문은 처음 나온 차례로 바로 번호. 챕터 0은 finalize 뒤에(flat은 모두 바로)
         if (!order.includes(e)) order.push(e);
         return e;
       };
@@ -184,7 +205,7 @@ export function chapterRegistry(store) {
           add(factId);
         },
         line() {
-          const num = (l) => l.split('-').map(Number);
+          const num = (l) => (l.includes('-') ? l.split('-').map(Number) : [0, Number(l)]);
           const labels = [...new Set(order.filter((e) => !shown.has(e)).map((e) => e.label).filter(Boolean))].sort((x, y) => num(x)[0] - num(y)[0] || num(x)[1] - num(y)[1]);
           return labels.length ? `출처 ${labels.join(' · ')}` : '';
         },

@@ -70,6 +70,17 @@ export function createPresentation(tokens, grid, deck) {
   return pptx;
 }
 
+/**
+ * 둥근 사각형(prstGeom roundRect)의 글 영역은 모서리 때문에 사방 r·(1 − 1/√2)만큼 안쪽에서 시작하고, bodyPr 여백은 그 안에서 다시 더해진다.
+ * 설계 여백(inset) 그대로 적으면 글 폭이 예측보다 좁아 줄이 하나 더 나온다(r 8pt면 4.7pt) → 모서리 몫을 빼고 적어 화면 여백 = 설계 여백
+ */
+export function roundRectInset(el) {
+  const r = Math.min(el.shape.radius, el.w / 2, el.h / 2);
+  const il = r * (1 - Math.SQRT1_2);
+  const inset = Array.isArray(el.inset) ? el.inset : Array(4).fill(el.inset || 0);
+  return inset.map((v) => Math.max(0, v - il));
+}
+
 function lineArgs(el) {
   const x = Math.min(el.x1, el.x2);
   const y = Math.min(el.y1, el.y2);
@@ -102,7 +113,10 @@ export function renderElements(pptx, slide, els, ctx) {
         if (el.shape) {
           o.shape = el.shape.radius ? pptx.ShapeType.roundRect : pptx.ShapeType.rect;
           o.fill = { color: tokens.color(el.shape.fill) };
-          if (el.shape.radius) o.rectRadius = inch(el.shape.radius);
+          if (el.shape.radius) {
+            o.rectRadius = inch(el.shape.radius);
+            o.margin = roundRectInset(el);
+          }
           o.line = el.shape.line ? { color: tokens.color(el.shape.line.color), width: el.shape.line.width } : { type: 'none' };
         } else {
           o.isTextBox = true;

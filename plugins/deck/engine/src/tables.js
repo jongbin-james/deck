@@ -1,7 +1,7 @@
 // 표 스펙 → 네이티브 PowerPoint 표(편집 가능). DESIGN.md §7:
 // 머리 행 = caption·500·ink-2 + 아래 1pt ink 선 / 행 사이 = 0.5pt line-soft / 세로선·줄무늬·채운 머리 없음
 // 글자는 왼쪽, 숫자는 오른쪽. 행 높이는 측정해서 고정한다(PowerPoint가 줄이지 않도록).
-// 강조(DV-23): 강조 행 = 600 + 옅은 강조 면(accent-soft) · 강조 열(columns[].highlight) = 머리와 값을 강조색 600으로
+// 강조(DV-23): 강조 행 = 600 + 옅은 강조 면(accent-soft) · 강조 열(columns[].highlight) = 600 + 옅은 강조 면(글자는 잉크 — 강조색은 장의 주인공 몫, DS-01)
 import { layoutText, plainText } from './text.js';
 
 const IN = (pt) => Math.round((pt / 72) * 10000) / 10000;
@@ -24,22 +24,36 @@ export function formatCell(v) {
   return String(v ?? '');
 }
 
+/** 표 본문 행을 고르게 늘려 높이를 extra(pt)만큼 키운다 — 옆 칸 표와 아래 끝 맞춤(DS-47) */
+export function stretchRows(args, extra) {
+  const n = args.rowHeights.length - 1;
+  if (n < 1 || !(extra > 0)) return args;
+  args.rowHeights = args.rowHeights.map((h, i) => (i ? h + extra / n : h));
+  args.height += extra;
+  args.options.rowH = args.rowHeights.map(IN);
+  return args;
+}
+
 /**
  * spec = { columns: [{label, align?, width?}], rows: [[...] | {cells:[...], strong?}] }
  * box = { x, y, w } (pt)
+ * over = 표 토큰을 덮어쓸 묶음(앞머리 table.sources처럼 table과 같은 칸 이름) — 출처 표는 행 한도 없이
  * 반환: { rows(pptxgenjs), options, height, rowHeights, issues[], refs[] (각주 사실 ID) }
  */
-export function tableArgs(tokens, spec, box, id) {
-  const head = tokens.style('caption', { weight: tokens.fm.weights.label });
-  const cellRole = tokens.fm.table['cell-role'] || 'body';
-  const cellLead = tokens.fm.table['cell-leading'] ?? undefined;
+export function tableArgs(tokens, spec, box, id, over = null) {
+  const T = { ...tokens.fm.table, ...(over || {}) };
+  const pick = (v) => (v && typeof v === 'object' ? v[tokens.mode] : v);
+  const headRole = T['head-role'] || 'caption';
+  const head = tokens.style(headRole, { weight: tokens.fm.weights.label });
+  const cellRole = T['cell-role'] || 'body';
+  const cellLead = T['cell-leading'] ?? undefined;
   const body = tokens.style(cellRole, { leading: cellLead });
-  const pad = tokens.fm.table['cell-pad'][tokens.mode]; // 셀 위아래 여백(pt)
+  const pad = pick(T['cell-pad']); // 셀 위아래 여백(pt)
   const gap = tokens.fm.table['col-gap']; // 열 사이 여백(pt)
   const cols = spec.columns || [];
   const issues = [];
   const refs = [];
-  const maxR = tokens.fm.table['max-rows'];
+  const maxR = over ? Infinity : T['max-rows'];
   const maxC = tokens.fm.table['max-cols'];
   const rowsIn = (spec.rows || []).map((r) => (Array.isArray(r) ? { cells: r } : r));
   if (rowsIn.length > maxR) issues.push(`표 ${rowsIn.length}행 > ${maxR}행(DV-24)`);
@@ -61,7 +75,9 @@ export function tableArgs(tokens, spec, box, id) {
   // 열 사이 간격을 양쪽 셀이 반씩 나눠 가진다. 첫 열 왼쪽·끝 열 오른쪽은 0.
   // 오른쪽 정렬 열 바로 뒤에 왼쪽 정렬 열이 오면 글자가 맞붙으므로 그 경계만 두 배(DV-22).
   const boundary = (ci) => (aligns[ci] === 'right' && aligns[ci + 1] === 'left' ? 2 * gap : gap); // ci | ci+1 사이
-  const cellPad = (ci) => [ci === 0 ? 0 : boundary(ci - 1) / 2, ci === cols.length - 1 ? 0 : boundary(ci) / 2];
+  // 강조 열은 옅은 면이 깔리므로 표 가장자리에서도 글과 면 끝을 띄운다
+  const edge = (ci) => (hiCols[ci] ? gap / 2 : 0);
+  const cellPad = (ci) => [ci === 0 ? edge(ci) : boundary(ci - 1) / 2, ci === cols.length - 1 ? edge(ci) : boundary(ci) / 2];
 
   const measure = (text, style, w, ci, align) => {
     const [l, r] = cellPad(ci, align);
@@ -76,7 +92,7 @@ export function tableArgs(tokens, spec, box, id) {
   {
     let h = 0;
     const cells = cols.map((c, ci) => {
-      const hs = hiCols[ci] ? tokens.style('caption', { weight: tokens.fm.weights.strong, color: 'accent' }) : head;
+      const hs = hiCols[ci] ? tokens.style(headRole, { weight: tokens.fm.weights.strong, color: 'ink' }) : head;
       const lay = measure(plainText(c.label), hs, colW[ci], ci, aligns[ci]); // 표 칸은 위첨자를 그리지 않는다(단위 줄로 모음) — 잴 때도 뺀다
       h = Math.max(h, lay.height);
       const [l, r] = cellPad(ci, aligns[ci]);
@@ -87,6 +103,7 @@ export function tableArgs(tokens, spec, box, id) {
           margin: [IN(pad), IN(r), IN(pad), IN(l)],
           border: [none, none, rule(tokens.fm.stroke.rule, ink), none],
           lineSpacing: head.lineSpacing,
+          ...(hiCols[ci] ? { fill: { color: soft } } : {}),
         },
       };
     });
@@ -96,7 +113,7 @@ export function tableArgs(tokens, spec, box, id) {
   // 본문 행
   rowsIn.forEach((r, ri) => {
     const rowStyle = r.strong ? tokens.style(cellRole, { weight: tokens.fm.weights.strong, leading: cellLead }) : body;
-    const hiStyle = tokens.style(cellRole, { weight: tokens.fm.weights.strong, color: 'accent', leading: cellLead });
+    const hiStyle = tokens.style(cellRole, { weight: tokens.fm.weights.strong, color: 'ink', leading: cellLead });
     let h = 0;
     const cells = cols.map((_, ci) => {
       const style = hiCols[ci] ? hiStyle : rowStyle;
@@ -113,7 +130,7 @@ export function tableArgs(tokens, spec, box, id) {
           margin: [IN(pad), IN(rr), IN(pad), IN(l)],
           border: [none, none, rule(tokens.fm.stroke.hairline, rowRule), none],
           lineSpacing: style.lineSpacing,
-          ...(r.strong ? { fill: { color: soft } } : {}),
+          ...(r.strong || hiCols[ci] ? { fill: { color: soft } } : {}),
         },
       };
     });
@@ -125,6 +142,7 @@ export function tableArgs(tokens, spec, box, id) {
     rows,
     options: { x: IN(box.x), y: IN(box.y), w: IN(box.w), colW: colW.map(IN), rowH: rowHeights.map(IN), autoPage: false, objectName: id },
     height,
+    baseHeight: height, // 글 높이대로의 높이(늘리기 전)
     rowHeights,
     colW,
     issues,

@@ -2,6 +2,32 @@
 // 제목은 FRAME 마스터의 title placeholder에 들어간다(개요 보기·텍스트 추출에 잡힘).
 import { text, tone, frameTitleY } from './common.js';
 import { imageEl } from '../images.js';
+import { logoContrast } from '../png.js';
+
+/**
+ * 틀 장 로고(DS-37): 장의 logo → 덱 로고(밝은 면 deck.logo · 어두운 면 deck.logo-dark). 크기는 앞머리 logo.
+ * where = 'top'(표지 — 제목 시작선 높이 왼쪽) | 'bottom'(맺음 — 본문 하단선 오른쪽). 바탕에 묻히는 로고는 주의
+ */
+function logoEl(ctx, s, dark, where) {
+  const { grid, tokens, deck = {} } = ctx;
+  const file = s.logo || (dark ? deck['logo-dark'] : deck.logo);
+  if (!file) {
+    if (dark && deck.logo && !s.logo) ctx.issue('warn', `${s.id}.logo`, '어두운 장에 쓸 밝은 로고(deck.logo-dark)가 없어 로고를 뺐습니다 — `deck logo ink <파일> --color FFFFFF`로 흰 로고를 만들어 logo-dark에 적습니다', 'DS-37');
+    return null;
+  }
+  const L = tokens.fm.logo || {};
+  const h = (typeof L.height === 'object' ? L.height[tokens.mode] : L.height) ?? 24;
+  const w = s.logoWidth || L['max-width'] || 96;
+  const box = where === 'top' ? { x: grid.mx, y: grid.titleY, w, h } : { x: grid.W - grid.mx - w, y: grid.contentBottom - h, w, h };
+  const im = imageEl(ctx, `${s.id}.logo`, ctx.resolve(file), box, { fit: 'contain', align: where === 'top' ? 'left' : 'right', valign: where === 'top' ? 'top' : 'bottom' });
+  if (!im) return null;
+  const min = L['min-contrast'];
+  if (min && /\.png$/i.test(file)) {
+    const ratio = logoContrast(ctx.resolve(file), tokens.color(dark ? 'dark-bg' : 'bg'));
+    if (ratio != null && ratio < min) ctx.issue('warn', im.id, `로고가 ${dark ? '어두운' : '밝은'} 바탕에 묻힙니다(밝기 비 ${ratio.toFixed(2)}) — \`deck logo ink <파일>\`로 ${dark ? '흰색' : '잉크색'} 가공본을 만들어 ${dark ? 'deck.logo-dark' : 'deck.logo'}에 적습니다`, 'DS-37');
+  }
+  return im;
+}
 
 function titleBlock(ctx, s, dark, align = 'left') {
   const { grid, tokens } = ctx;
@@ -36,7 +62,7 @@ function bottomLines(ctx, id, lines, dark) {
 export const cover = {
   name: 'cover',
   chrome: false,
-  summary: '표지: 덱 제목 · 부제 · 날짜와 발표자(아래 왼쪽) · 로고(선택)',
+  summary: '표지: 덱 제목 · 부제 · 날짜와 발표자(아래 왼쪽) · 로고(제목 위 왼쪽 — 비우면 deck.logo)',
   budget: ['title: cover 크기 2줄 이내(10단 폭)', 'subtitle: 2줄 이내', 'meta: 줄마다 한 정보(가운뎃점 나열 금지 — AT-18)'],
   schema: {
     properties: {
@@ -53,11 +79,8 @@ export const cover = {
     if (s.subtitle) els.push(subBlock(ctx, `${s.id}.subtitle`, bottom + 16, s.subtitle, false));
     const meta = bottomLines(ctx, `${s.id}.meta`, s.meta || [], false);
     if (meta) els.push(meta);
-    if (s.logo) {
-      const h = 24;
-      const im = imageEl(ctx, `${s.id}.logo`, ctx.resolve(s.logo), { x: ctx.grid.mx, y: ctx.grid.titleY, w: s.logoWidth || 96, h }, { fit: 'contain', align: 'left', valign: 'top' });
-      if (im) els.push(im);
-    }
+    const lg = logoEl(ctx, s, false, 'top');
+    if (lg) els.push(lg);
     return els;
   },
 };
@@ -116,13 +139,14 @@ export const statement = {
 export const closing = {
   name: 'closing',
   chrome: false,
-  summary: '마무리: 마지막 메시지 + 연락처(아래 왼쪽)',
+  summary: '마무리: 마지막 메시지 + 연락처(아래 왼쪽) · 로고(아래 오른쪽 — 비우면 deck.logo, 어두운 면은 deck.logo-dark)',
   budget: ['title: cover 크기 2줄 이내', 'contact: 3줄 이내'],
   schema: {
     properties: {
       sub: { type: 'string' },
       contact: { type: 'array', items: { type: 'string' }, maxItems: 3 },
       dark: { type: 'boolean' },
+      logo: { type: 'string' },
     },
   },
   master: (s) => (s.dark ? 'FRAME_DARK' : 'FRAME'),
@@ -133,6 +157,8 @@ export const closing = {
     if (s.sub) els.push(subBlock(ctx, `${s.id}.sub`, bottom + 16, s.sub, s.dark));
     const c = bottomLines(ctx, `${s.id}.contact`, s.contact || [], s.dark);
     if (c) els.push(c);
+    const lg = logoEl(ctx, s, !!s.dark, 'bottom');
+    if (lg) els.push(lg);
     return els;
   },
 };

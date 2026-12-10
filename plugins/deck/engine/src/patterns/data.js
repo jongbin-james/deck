@@ -1,5 +1,5 @@
 // 데이터 장: 차트 · 표. 메모(note)가 있으면 본문 8단 + 오른쪽 4단 메모.
-import { text } from './common.js';
+import { text, NOTE_BUDGET } from './common.js';
 import { asideCards, ASIDE_SCHEMA } from './blocks.js';
 import { chartArgs, chartFacts, CHART_TYPES, isShapeChart } from '../charts.js';
 import { drawPlot, plotNames } from './plots.js';
@@ -38,15 +38,15 @@ export const chart = {
     'stacked-100: 범주마다 합이 100인 비중 값 · area: 누적 면적, 라벨은 마지막 점에만',
     'scatter · bubble: categories = 점 이름 · series = [x, y(, 크기)] — 계열 이름이 축 이름(단위 포함), highlight = 점 이름',
     'funnel: series 하나(단계 값, 줄어드는 순) · conversion: false로 전환율 끔 · 기본 강조 = 마지막 단계',
-    'progress: series = [실적, 목표(선택)] · max: 선택(예: 100) · 목표는 눈금 + 오른쪽 「계열 이름 값」',
+    'progress: series = [실적, 목표(선택)] · max: 선택(예: 100 — 없으면 목표가 있을 때 가장 큰 값이 막대 끝) · 목표는 눈금 + 오른쪽 「계열 이름 값」',
     'slope: series = [앞 시점, 뒤 시점](계열 이름 = 시점) · 항목 2–7개',
     'treemap: series 하나 · 항목 12개 이하, 작은 항목은 「기타」로',
     'sankey: links [{ from, to, value, fact }] · 노드 7개 이하 · highlight = 노드 이름',
     'venn: sets 2–3개 [{ name, value?, fact?, desc? }] · overlap { label, value?, fact? } — 원 크기는 같고 값은 라벨',
     '범주 12개 · 계열 4개 이하(DV-06)',
     'line: 계열 하나면 점 7개 이상(6개 이하는 bar) · 점 2개뿐이면 slope(항목 여럿) 또는 bar · cards(지표 하나) · doughnut: 조각 2–3개 — 어긋나면 빌드 주의(DV-15)',
-    'highlight: 제목이 말하는 값(범주 또는 계열 이름)',
-    'note: 1–3문단, 문단마다 3줄 이내(4단 폭)',
+    'highlight: 제목이 말하는 값(범주 또는 계열 이름) · 주인공 카드가 다른 값이면 none(강조 없음, DS-01)',
+    `${NOTE_BUDGET}, 문단마다 3줄 이내(4단 폭)`,
     'series[].fact 또는 footnotes로 출처 연결(DV-09)',
     'aside: 선택 1–3개 { value, unit, label, desc } — 오른쪽 4단 숫자 카드(차트에서 끌어낸 핵심 값). note는 그 아래',
   ],
@@ -154,8 +154,8 @@ export const chart = {
       ctx.issue('error', `${s.id}.chart`, e.message, 'DV');
       return els;
     }
-    // 주의의 원자는 메시지 끝 「(DV-nn)」을 따른다 — 없으면 DV-06(범주 · 계열 한도)
-    for (const w of args.warnings) ctx.issue('warn', `${s.id}.chart`, w, w.match(/\((DV-\d{2})\)$/)?.[1] || 'DV-06');
+    // 주의의 원자는 메시지 끝 「(DV-nn)」 · 「(DS-nn)」을 따른다 — 없으면 DV-06(범주 · 계열 한도)
+    for (const w of args.warnings) ctx.issue('warn', `${s.id}.chart`, w, w.match(/\(((?:DV|DS)-\d{2})\)$/)?.[1] || 'DV-06');
     legendOf(args);
     y += headH;
     if (xy) {
@@ -181,9 +181,9 @@ export const table = {
   summary: '네이티브 표(+ 오른쪽 메모 선택). 머리 행 아래 선 하나, 행 사이 머리카락 선, 숫자 오른쪽',
   budget: [
     '8행 × 6열 이하(DV-24)', '셀은 1–2줄',
-    '강조 행: rows의 { cells, strong: true } — 600 + 옅은 강조 면 · 강조 열: columns[].highlight: true — 강조색 600(각각 하나, DV-23)',
+    '강조 행: rows의 { cells, strong: true } — 600 + 옅은 강조 면 · 강조 열: columns[].highlight: true — 600 + 옅은 강조 면(각각 하나, 글자는 잉크 · DV-23)',
     '표만 두지 않는다 — 강조 행·강조 열·aside·takeaway 가운데 하나로 핵심 값을 끌어낸다(DS-40)',
-    'aside: 선택 1–3개 숫자 카드(오른쪽 4단) · note: 1–2문단(DS-42)',
+    `aside: 선택 1–3개 숫자 카드(오른쪽 4단) · ${NOTE_BUDGET}(DS-42)`,
   ],
   schema: {
     required: ['table'],

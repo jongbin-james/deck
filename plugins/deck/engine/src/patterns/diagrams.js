@@ -1,6 +1,6 @@
 // 도식 장: matrix(포지셔닝 맵) · cycle(순환) · flow(흐름). DESIGN.md §6:
 // 노드 7개 이하 · 선 굵기·화살표·라운드 각 한 종류 · 노드는 보조 면 채움(테두리 없음) · 강조 노드 하나만 강조색.
-import { text, icon } from './common.js';
+import { text, icon, NOTE_BUDGET } from './common.js';
 import { layoutText } from '../text.js';
 import { checkStepIcons } from '../icons.js';
 
@@ -31,7 +31,7 @@ export const matrix = {
   name: 'matrix',
   chrome: true,
   summary: '포지셔닝 맵: 두 축 위에 항목을 놓는다. 강조 항목 하나(+ 오른쪽 메모 선택)',
-  budget: ['items: 8개 이하, x·y는 0–1(0 = low, 1 = high)', '축 끝 이름은 6자 안팎', 'quadrants: 선택, 네 칸 이름(왼위·오위·왼아래·오아래)', 'note: 1–3문단'],
+  budget: ['items: 8개 이하, x·y는 0–1(0 = low, 1 = high)', '축 끝 이름은 6자 안팎', 'quadrants: 선택, 네 칸 이름(왼위·오위·왼아래·오아래)', NOTE_BUDGET],
   schema: {
     required: ['matrix'],
     properties: {
@@ -220,7 +220,7 @@ export const flow = {
   name: 'flow',
   chrome: true,
   summary: '흐름: 차례로 일어나는 단계(왼→오). 강조 단계 하나(+ 아래 메모 선택)',
-  budget: ['steps: 3–6개', 'label: 10자 안팎 · desc: 3줄 이내', 'icon: 선택, Lucide 이름 — 쓰면 모든 단계에, 단계마다 다르게(DV-13)', 'note: 1–3문단(흐름 아래)'],
+  budget: ['steps: 3–6개', 'label: 10자 안팎 · desc: 3줄 이내', 'icon: 선택, Lucide 이름 — 쓰면 모든 단계에, 단계마다 다르게(DV-13)', `${NOTE_BUDGET}(흐름 아래)`],
   schema: {
     required: ['flow'],
     properties: {

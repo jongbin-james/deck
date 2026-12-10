@@ -85,7 +85,7 @@ export function layoutText(tokens, block) {
       .filter((r) => r.text != null)
       .map((r) => r.text)
       .join('');
-    // 출처 위첨자(「2-3」)도 줄 폭을 차지한다 — 자리 표시 글자로 넣어 재고(citeWidth), 돌려주는 줄에서는 지운다(FB-02 v9 s03 · s18)
+    // 출처 위첨자(「2-3」)도 줄 폭을 차지한다 — 자리 표시 글자로 넣어 재고(citeWidth), 돌려주는 줄에서는 지운다
     let measured = '';
     let afterFact = false;
     for (const r of runs) {
@@ -115,7 +115,10 @@ export function layoutText(tokens, block) {
     const lines = hasSup ? res.lines.map((l) => l.replace(SUP_MARKS, '').trim()) : res.lines;
     total += lines.length;
     height += res.height + gap;
-    return { ...p, role, runs, plain, lines, style, strongFace: strong.face, strongColor: strong.color, gap };
+    // tone · strongTone: 색 토큰 이름(layout.json · 강조 예산 DS-01 — 기본 강조색이 ink와 같은 hex여도 구분된다)
+    const tone = p.color ?? block.color ?? tokens.fm.type[role]?.color;
+    const strongTone = runs.some((r) => r.strong) ? strongColorOf(tokens, role, p, block) : undefined;
+    return { ...p, role, runs, plain, lines, style, strongFace: strong.face, strongColor: strong.color, gap, tone, strongTone };
   });
   const role0 = out[0]?.role || block.role;
   if (block.maxLines != null && total > block.maxLines) reasons.push(`${role0} ${total}줄(최대 ${block.maxLines}줄)`);
@@ -140,6 +143,7 @@ const SUP_SAMPLE = { chapter: '0\u201100', number: '0' };
 
 /** 출처 위첨자 한 묶음이 차지하는 폭(pt). first = 앞 글 바로 뒤 첫 번호(cite.gap 포함), 아니면 쉼표 + 이어 붙는 번호 */
 export function citeWidth(tokens, style, first = true) {
+  if (tokens.citations === 'none') return 0; // 표기 안 함 — 위첨자를 그리지 않는다
   const c = tokens.fm.cite;
   const ps = c ? tokens.face('text', c.weight).ps : style.ps;
   const label = SUP_SAMPLE[tokens.citations] || SUP_SAMPLE.number;

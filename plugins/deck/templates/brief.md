@@ -4,17 +4,18 @@ type: ""                 # ir | proposal | report | strategy | training | produc
 purpose: ""              # 이 덱으로 이루려는 것 한 문장
 audience: ""             # 누가 보나 — 직급·사전 지식·관심사. 비우면 개요에서 추론
 decision: ""             # 다 보고 나서 청중이 내릴 결정이나 행동. 비우면 개요에서 추론
-mode: ""                 # present(화면 띄워 발표) | read(보내서 읽힘)
+mode: ""                 # present(화면 띄워 발표) | read(보내서 읽힘). 착수의 「조밀 읽기형」은 read + density: dense
 size: ""                 # 16x9 | 4x3 | a4(A4 가로)
 density: ""              # 비우면 standard. dense = 조밀 읽기형(read에서만, DESIGN.md §4.2) — 장당 정보량이 많은 서면 자료
-length: ""               # 본문 장 수(표지·출처 장 제외), 숫자
+length: ""               # 본문 장 수 「내외」(대략값, 숫자) — 표지·목차·간지·출처 장 제외. 목차는 이 값 ±20% 안에서 내용에 맞춘다(SL-09)
 research: ""             # none(받은 자료만) | augment(받은 자료 + 공개 자료로 보강) | full(전면 조사)
+citations: ""            # chapter(뒷장에 모아서 — 번호 + 출처 표, 기본) | footer(장 아래에) | none(표기 안 함 — 화면에만 안 보이고 사실 연결은 그대로 검사)
 deadline: ""             # YYYY-MM-DD, 없으면 비움
 language: ko
 brand:
   accent: ""             # 포인트 컬러 6자리 hex. 브랜드 색 → 없으면 Tailwind 팔레트(v3) 600 계열 → 비우면 무채색(잉크) 강조
   display_font: ""       # 제목 서체(DESIGN.md §3.4). 비우면 Pretendard
-  logo: ""               # 00_inbox/ 안 파일 경로
+  logo: ""               # 00_inbox/ 안 로고 파일 경로(PNG · JPG) — 표지 · 맺음 장에 들어간다(deck.logo)
 confidential_terms: []   # 웹 검색에 넣으면 안 되는 말 — 미공개 회사·제품·고객 이름, 내부 수치. 리서치를 고르면 반드시 확인
 ---
 

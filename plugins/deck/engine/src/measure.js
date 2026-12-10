@@ -37,7 +37,7 @@ export function textWidth(text, { ps, size, tracking = 0, sup = null }) {
   }
   const font = loadFont(ps);
   // 커닝은 재지 않는다(DS-35 · tech-notes). 자간이 있으면 pptxgenjs가 kern="0"을 써서 커닝이 없고, 자간이 없을 때(기본 kern="1200")도
-  // 실측 v7 s15 24pt 「1,080.8」이 84.1pt — 커닝 넣은 측정 82.3(좁음) · 뺀 측정 85.1. 좁게 재면 큰 숫자와 단위가 붙으므로 넓은 쪽으로 잰다
+  // 실측 24pt 「n,nnn.n」 꼴 숫자가 84.1pt — 커닝 넣은 측정 82.3(좁음) · 뺀 측정 85.1. 좁게 재면 큰 숫자와 단위가 붙으므로 넓은 쪽으로 잰다
   const features = { liga: false, calt: false, kern: false };
   const run = font.layout(text, features);
   let adv = 0;

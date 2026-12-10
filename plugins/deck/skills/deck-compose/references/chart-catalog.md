@@ -13,7 +13,7 @@
 | stacked · stacked-h | 네이티브 | 계열이 5개 이상 → 작은 계열을 「기타」로 묶거나 table(DV-06) |
 | stacked-100 | 네이티브 | 비중이 아니라 절대량이 요점 → stacked |
 | area | 네이티브 | 계열끼리 앞서고 뒤처지는 것이 요점 → line(누적 면적은 계열이 교차하지 않음) |
-| doughnut | 네이티브 | 조각이 4개 이상 → stacked-100 · treemap. 빌드 주의(DV-15) |
+| doughnut | 네이티브 | 조각이 4개 → stacked-100 · 5개 이상 → treemap. 빌드 주의(DV-15) |
 | waterfall | 네이티브 | 증감 항목이 많아 막대가 가늘어짐 → 작은 항목을 「기타」로 |
 | combo | 네이티브 | 두 지표의 단위가 같음 → line 두 계열 · 두 지표의 관계가 요점 → scatter |
 | scatter | 네이티브 | 축이 수치가 아니라 평가(높다 · 낮다) → matrix(도식) |
@@ -21,7 +21,7 @@
 | funnel | 도형 | 다음 단계가 앞 단계보다 클 수 있음(단계가 아닌 범주) → bar |
 | progress | 도형 | 목표가 없음 → bar-h |
 | slope | 도형 | 시점이 셋 이상 → line |
-| treemap | 도형 | 조각이 2–4개 → doughnut · stacked-100 |
+| treemap | 도형 | 조각이 2–3개 → doughnut · 4개 → stacked-100 |
 | sankey | 도형 | 갈래 없이 단계마다 줄기만 함 → funnel · 노드가 7개를 넘음 → 묶음(DV-10) |
 | venn | 도형 | 겹친 양을 크기로 견줘야 함(원 크기는 같음) → stacked-h · table |
 

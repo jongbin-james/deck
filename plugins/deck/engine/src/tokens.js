@@ -114,6 +114,7 @@ export class Tokens {
     return {
       fill: t.fill, highlightFill: t['highlight-fill'], softFill: t['soft-fill'],
       pad: pick(t.pad), gap: pick(t.gap), stack: pick(t.stack), listGap: pick(t['list-gap']), sectionGap: pick(t['section-gap']),
+      stretchMax: t['stretch-max'] ?? Infinity,
     };
   }
 
@@ -215,6 +216,6 @@ export function loadTokens({ designPath = DESIGN_PATH, deck = {} } = {}) {
   t.density = density;
   t.size = size;
   t.layout = layout; // pptxgenjs 내장 크기 이름 — 없으면 render가 canvas로 정의
-  t.citations = deck.citations === 'chapter' ? 'chapter' : 'number'; // 출처 위첨자 번호 모양(「2-13」 · 「1」) — 줄 예측의 위첨자 폭
+  t.citations = ['chapter', 'none'].includes(deck.citations) ? deck.citations : 'number'; // 출처 위첨자 번호 모양(「2-13」 · 「1」 · 없음) — 줄 예측의 위첨자 폭
   return t;
 }

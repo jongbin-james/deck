@@ -46,7 +46,7 @@ export function tone(ctx, dark) {
 }
 
 /**
- * 본문 장 머리: 섹션 라벨 · 액션 타이틀(placeholder) · 부제. 반환 { els, bottom }
+ * 본문 장 머리: 섹션 라벨 · 핵심구 제목(placeholder) · 부제. 반환 { els, bottom }
  * 머리 안은 붙이고 본문과는 뗀다 — 라벨은 제목 바로 위(label-gap), 부제는 제목 바로 아래(lead-gap) body 크기 · ink-2
  */
 export function header(ctx, s) {
@@ -70,13 +70,22 @@ export function header(ctx, s) {
   let bottom = grid.titleY + title.layout.lines * ts.lineSpacing;
   if (s.lead) {
     const y = bottom + grid.leadGap;
-    const lead = text(ctx, `${s.id}.lead`, 'body', { x: grid.mx, y, w: grid.contentW }, [s.lead], { maxLines: 1, color: 'ink-2' });
+    // 부제는 2줄까지 — 2줄은 제목이 1줄일 때만(DS-12). 2줄이면 균형 줄바꿈을 고정한다
+    const leadMax = leadLines(title.layout.lines);
+    const lead = text(ctx, `${s.id}.lead`, 'body', { x: grid.mx, y, w: grid.contentW }, [s.lead], { maxLines: leadMax, balance: leadMax > 1, color: 'ink-2' });
     els.push(lead);
     bottom = y + lead.h;
   }
-  if (bottom > grid.contentTop - 8) ctx.issue('error', `${s.id}.lead`, `머리(라벨·제목·부제)가 본문 시작선 ${grid.contentTop}pt를 침범합니다 — 부제를 1줄로, 제목을 2줄 이내로`, 'DS-30');
+  if (bottom > grid.contentTop - 8) ctx.issue('error', `${s.id}.lead`, `머리(라벨·제목·부제)가 본문 시작선 ${grid.contentTop}pt를 침범합니다 — 제목을 1줄로, 부제를 줄입니다`, 'DS-30');
   return { els, bottom };
 }
+
+/** 글 문단 한도(DS-42) — 린트와 패턴 예산 문구가 같은 값을 쓴다. 스키마 상한 3은 새 체계 전 덱이 빌드되게 둔 값(넘으면 린트 주의) */
+export const NOTE_MAX = 2;
+export const NOTE_BUDGET = `note: 1–${NOTE_MAX}문단`;
+
+/** 부제 줄 한도(DS-12): 제목이 1줄이면 2줄, 2줄이면 1줄 — 린트와 머리가 같은 값을 쓴다 */
+export const leadLines = (titleLines) => (titleLines <= 1 ? 2 : 1);
 
 /** 본문 장 꼬리: 출처 한 줄(넘치면 위로 자람). 쪽번호는 마스터가 그린다. */
 export function footer(ctx, s) {

@@ -4,7 +4,7 @@ import { text } from './common.js';
 import { lineWidth } from '../text.js';
 
 const DAY = 86400000;
-const dateSchema = { type: ['string', 'object'] }; // js-yaml은 따옴표 없는 2026-11-16을 Date로 읽는다
+const dateSchema = { type: ['string', 'object'] }; // js-yaml은 따옴표 없는 2027-04-05를 Date로 읽는다
 
 export const GANTT_SCHEMA = {
   type: 'object',
@@ -38,10 +38,10 @@ const md = (t) => {
 };
 
 /**
- * 간트 그리기. g = 스펙, A = { x, y, w, h, bottom }, faces = { n } (강조색 면 수 — DS-01)
+ * 간트 그리기. g = 스펙, A = { x, y, w, h, bottom } — 강조색 자리 수는 빌드가 장 단위로 센다(DS-01)
  * 반환 요소 배열
  */
-export function drawGantt(ctx, sid, g, A, faces = { n: 0 }) {
+export function drawGantt(ctx, sid, g, A) {
   const { tokens, grid } = ctx;
   const G = tokens.fm.gantt;
   const pick = (v) => (v && typeof v === 'object' ? v[tokens.mode] : v);
@@ -68,7 +68,6 @@ export function drawGantt(ctx, sid, g, A, faces = { n: 0 }) {
   const end = g.end != null ? toDay(g.end) : Math.max(start, ...days);
   if (days.some((t) => t < start || t > end)) ctx.issue('error', id, '막대 · 이정표 날짜가 start–end 밖에 있습니다', 'SPEC');
   if (g.highlight && !tasks.some((r) => r.label === g.highlight)) ctx.issue('warn', id, `highlight 「${g.highlight}」인 행이 없습니다`, 'DV-02');
-  if (g.highlight) faces.n += 1;
   // 행: 묶음(group)이 바뀌면 묶음 이름 줄을 먼저
   const lines = [];
   let lastGroup = null;
@@ -148,7 +147,8 @@ export function drawGantt(ctx, sid, g, A, faces = { n: 0 }) {
       els.push(text(ctx, `${rid}.note`, 'caption', { x: nx, y: mid - cap.lineSpacing / 2, w: nw }, [r.note], { maxLines: 1 }));
     }
   });
-  return els;
+  // dv: 데이터 표시 — 결정 시점 강조는 강조 예산(DS-01)에서 뺀다
+  return els.map((e) => ({ ...e, dv: true }));
 }
 
 export const gantt = {

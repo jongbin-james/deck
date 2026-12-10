@@ -8,6 +8,8 @@ import { cards, compare, timeline, merge, SLOT_FIELDS } from './blocks.js';
 import { panels } from './panels.js';
 import { gantt } from './gantt.js';
 import { agenda } from './agenda.js';
+import { leadLines } from './common.js';
+import { loadTokens } from '../tokens.js';
 
 export const PATTERNS = { cover, section, statement, closing, agenda, chart, table, cards, compare, timeline, merge, matrix, cycle, flow, hierarchy, hub, stack, steps, swot, panels, gantt, team, sources };
 
@@ -39,6 +41,22 @@ export function slideTables(s) {
   const pat = PATTERNS[s.pattern];
   if (pat?.tables) return pat.tables(s);
   return s.table ? [{ id: `${s.id}.table`, table: s.table }] : [];
+}
+
+/**
+ * 모든 장에 공통인 칸과 한도(`deck patterns` 끝줄). 숫자는 손으로 적지 않는다 — 줄 수는 머리 · 린트와 같은 함수,
+ * 개수 한도는 DESIGN.md 앞머리에서 읽는다(문구만 낡아 안내대로 쓰면 주의에 걸리던 것 — 회고 5회차)
+ */
+export function commonBudget() {
+  const std = loadTokens({ deck: { mode: 'read' } }).fm;
+  const dense = loadTokens({ deck: { mode: 'read', density: 'dense' } }).fm;
+  const lim = (g, k) => (std[g][k] === dense[g][k] ? `${std[g][k]}` : `${std[g][k]}(조밀 ${dense[g][k]})`);
+  const { points } = SLOT_FIELDS;
+  return [
+    `모든 장 공통: id(sNN) · pattern · title(핵심구 — 1줄, 2줄은 주의) · section · lead(부제 — 주장 문장 ${leadLines(1)}줄까지, 제목이 2줄이면 ${leadLines(2)}줄) · footnotes · notes(발표자 노트)`,
+    `본문 장 공통 칸: kpis(위 숫자 띠, ${SLOT_FIELDS.kpis.minItems}–${lim('kpi', 'max-items')}개) · points(아래 요점 상자, ${points.minItems}–${points.maxItems}개) · takeaway(아래 핵심 문장 띠 — 결론 · 요청 · 조건이 있을 때만)`,
+    `개수 한도: 카드 ${lim('card', 'max-items')}개 · 표 ${lim('table', 'max-rows')}행 × ${lim('table', 'max-cols')}열 · 도식 노드 ${lim('diagram', 'max-nodes')}개 · 장당 차트 ${lim('chart', 'max-per-slide')}개 · 칸 ${lim('panel', 'max-cells')}개 · 간트 ${lim('gantt', 'max-rows')}행`,
+  ];
 }
 
 /** 패턴 카탈로그(사람·에이전트용 표) */

@@ -10,6 +10,7 @@ import { loadSpec } from './spec.js';
 import { layoutText, factRefs, plainText } from './text.js';
 import { PATTERNS, slideCharts, slideTables } from './patterns/index.js';
 import { panelSignature, panelsTextOnly } from './patterns/panels.js';
+import { leadLines, NOTE_MAX } from './patterns/common.js';
 import { factsCheck, FACT_TYPES } from './progress.js';
 import { checkStepIcons } from './icons.js';
 import { chartFacts } from './charts.js';
@@ -17,8 +18,8 @@ import { chartFacts } from './charts.js';
 // ── 규칙 표(정본: `deck lint --rules`) ───────────────────
 export const RULES = [
   { id: 'SPEC', on: 'deck.yaml', level: 'error', what: 'deck.yaml 스키마(패턴별 필수 칸·허용 칸)' },
-  { id: 'CP-01', on: 'deck.yaml · storyline', level: 'error', what: '제목: 마침표 없음 · 2줄 이내(엔진 측정) — 부제가 있는데 2줄이면 주의(1줄 권장) · 덱 안 종결 어미 섞임은 주의' },
-  { id: 'CP-02', on: 'deck.yaml · storyline', level: 'error', what: '부제가 제목을 되풀이(어절 40% 넘게 겹침) — AT-17과 같은 검사' },
+  { id: 'CP-01', on: 'deck.yaml · storyline', level: 'error', what: '제목: 마침표 없음 · 2줄 이내(엔진 측정, 오류). 핵심구 체계(기본): 2줄이면 주의 · 종결 어미(~니다 · ~다)로 끝나면 주의. deck.titles: sentence: 부제가 있는데 2줄이면 주의 · 덱 안 종결 어미 섞임은 주의' },
+  { id: 'CP-02', on: 'deck.yaml · storyline', level: 'error', what: '부제가 제목을 되풀이(어절 40% 넘게 겹침, 오류 — AT-17과 같은 검사) · 핵심구 체계에서 본문 장 부제 없음(주의)' },
   { id: 'CP-03', on: 'deck.yaml · storyline', level: 'error', what: '숫자 표기: 「74 %」처럼 %·배 앞 띄움(오류), 「3200억원」처럼 쉼표·「억 원」 띄어쓰기 빠짐(주의)' },
   { id: 'CP-05', on: 'deck.yaml · storyline', level: 'error', what: '「X가 아니라 Y」「단순한 X를 넘어」 구문' },
   { id: 'AT-05', on: 'deck.yaml · storyline', level: 'error', what: '제목 강조 남용: **…** 구절이 둘 이상 · 제목 글자의 3분의 1 초과 · 짝이 안 맞는 **' },
@@ -29,22 +30,29 @@ export const RULES = [
   { id: 'AT-16', on: 'deck.yaml', level: 'warn', what: '본문 장의 숫자인데 그 장에 사실 참조가 없음' },
   { id: 'AT-18', on: 'deck.yaml · storyline', level: 'error', what: '템플릿 기호: 「A · B · C」 메타 줄, 「→」' },
   { id: 'AT-24', on: 'deck.yaml', level: 'warn', what: '같은 패턴이 4장 이상 연속(3장 초과) · panels는 같은 배치 서명(layout + 칸 구성 요소)이 3장 연속' },
+  { id: 'AT-26', on: 'deck.yaml', level: 'warn', what: '본문 장 8장 이상인 덱에서 같은 뼈대(패턴 · 숫자 띠 · 강조 · 아래 칸)가 본문 장의 25% 초과 · 핵심 문장 띠(takeaway)가 본문 장의 30% 초과' },
   { id: 'DS-45', on: 'deck.yaml', level: 'warn', what: '숫자 띠(kpis)가 4장 이상 연속(패턴이 달라도) · 띠 값이 단계 수(단위 「단계」)나 연도(19xx · 20xx와 단위 「년」)' },
   { id: 'DV-13', on: 'deck.yaml', level: 'error', what: '카드·도식 아이콘: Lucide에 없는 이름 · 일부 항목에만 · 항목끼리 같은 아이콘' },
   { id: 'DS-40', on: 'deck.yaml', level: 'warn', what: '표만 있는 장(강조 행·강조 열·aside·takeaway 없음) · 글 · 목록 칸만 있는 panels(숫자 띠 없음) — 시각 중심 없음(AT-25)' },
   { id: 'DS-42', on: 'deck.yaml', level: 'warn', what: '글 문단(note)이 장당 2개 초과' },
   { id: 'AT-04', on: 'deck.yaml', level: 'warn', what: 'deck.accent가 브리프의 강조색과 다름(강조색은 착수 때 정함)' },
   { id: 'AT-22', on: 'deck.yaml', level: 'error', what: 'DESIGN.md에 없는 서체' },
-  { id: 'DS-30', on: 'deck.yaml', level: 'error', what: '부제가 1줄을 넘음 · 머리(라벨·제목·부제)가 본문 시작선을 침범(엔진 측정)' },
+  { id: 'DS-30', on: 'deck.yaml · storyline', level: 'error', what: '부제 줄 수가 한도를 넘음(제목 1줄이면 2줄, 2줄이면 1줄 — DS-12) · 머리(라벨·제목·부제)가 본문 시작선을 침범(엔진 측정)' },
   { id: 'RS-01', on: 'deck.yaml · storyline · facts', level: 'error', what: 'facts.yaml에 없는 사실 ID를 참조 · 사실에 출처 없음' },
   { id: 'RS-11', on: 'facts', level: 'error', what: '자료 집계(derived) 사실에 calc 또는 locator가 없음' },
   { id: 'RS-02', on: 'deck.yaml', level: 'error', what: '차트 값 ≠ 연결한 사실의 값(네이티브 차트 · 도형 차트 모두)' },
-  { id: 'SL-09', on: 'storyline', level: 'warn', what: '장 수가 brief.length와 20% 넘게 다름' },
+  { id: 'SL-09', on: 'storyline', level: 'warn', what: '본문 장 수(표지 · 목차 · 간지 · 진술 · 맺음 · 출처 장 제외)가 brief.length(「내외」)와 20% 넘게 다름' },
   { id: 'DS-34', on: 'deck.yaml', level: 'error', what: 'deck.density가 브리프 density와 다름' },
   { id: 'DS-35', on: 'deck.yaml', level: 'warn', what: '출처 위첨자가 숫자 · 부호 · % 뒤, 숫자 · 한 글자 단위 앞, 낱말 가운데, 숫자 + 단위 뒤 문장 중간에 붙음(「6.7²⁻¹」 「18%⁵⁻²」 「PLT⁵⁻¹는」 「9일⁵⁻⁴ 만에」 — 표 칸 제외)' },
   { id: 'SIZE', on: 'deck.yaml', level: 'error', what: 'deck.size가 브리프 size와 다름(슬라이드 크기는 브리프를 따른다)' },
-  { id: 'BRIEF', on: 'brief.md', level: 'error', what: '앞머리 형식(mode · size · research · brand.accent hex · confidential_terms 목록)' },
+  { id: 'DS-36', on: 'brief.md', level: 'warn', what: 'size a4(출력 · 제출용)인데 mode present(발표형)' },
+  { id: 'DS-37', on: 'deck.yaml', level: 'warn', what: '브리프에 로고(brand.logo)가 있는데 deck.logo가 비었음 · deck.logo · logo-dark 파일이 없음' },
+  { id: 'DV-09', on: 'deck.yaml', level: 'warn', what: 'deck.citations가 브리프 citations(출처 표기)와 다름 — 비운 deck.citations는 footer로 본다' },
+  { id: 'BRIEF', on: 'brief.md', level: 'error', what: '앞머리 형식(mode · size · research · citations · brand.accent hex · brand.logo 파일(PNG · JPG, 있는 파일) · confidential_terms 목록)' },
 ];
+
+const SKELETON = { minBody: 8, maxShare: 0.25, maxBand: 0.3 }; // AT-26 기준 — DESIGN.md AT-26과 같다
+export const CITATIONS = ['chapter', 'footer', 'none']; // 출처 표기 — 착수 citations 칸(templates/intake.schema.json)과 같다
 
 // ── 문안 검사 재료 ──────────────────────────────────────
 const EMOJI = /[\p{Extended_Pictographic}✀-➿⭐■-◿☀-⛿]/gu; // 화살표는 AT-18에서 따로 본다
@@ -62,6 +70,7 @@ const PARTICLE = /(?:으로|에서|에게|까지|부터|보다|처럼|이며|이
 const FIELD_SKIP = new Set(['id', 'pattern', 'photo', 'path', 'logo', 'fact', 'facts', 'footnotes', 'notes', 'highlight', 'type', 'align', 'format', 'mode', 'accent', 'width', 'dark', 'labels', 'fonts', 'number', 'icon', 'tone', 'shape', 'src', 'layout', 'fit', 'role', 'direction', 'scale', 'start', 'end', 'at']); // icon = Lucide 이름(문안 아님, DV-13이 따로 본다) · shape = stack 모양(layers · pyramid)
 const POSITION = /^(left|right|top|bottom|center|auto|none)$/;
 const FRAME_KIND = /cover|section|statement|closing|표지|간지|진술|마무리/; // storyline의 틀 장(머리 없는 장)
+const NOT_BODY = /^\s*(cover|section|statement|closing|agenda|sources|표지|간지|진술|마무리|맺음|목차|출처)/; // 분량(brief.length)에 넣지 않는 장 — 「장 유형」 · 「패턴」 첫 낱말
 
 const stem = (w) => w.replace(/[.,!?'"“”‘’()[\]{}:;]/g, '').replace(PARTICLE, '');
 function overlap(title, lead) {
@@ -89,6 +98,10 @@ function ending(title) {
   return '명사형';
 }
 
+// 규격 번호(ISO 14001 · IEC 62368-1 · ISO/IEC 27001:2022)는 수량이 아니라 이름이다 — 천 단위 쉼표 검사에서 뺀다.
+// 이어 쓴 번호(「ISO 9001, 14001 인증」 「14001과 45001은」)도 뺀다. 「ISO 14001, 12000건」의 12000은 뒤가 단위라 계속 걸린다
+const STANDARD_NO = /(?:ISO|IEC)(?:\/[A-Z]+)*[ -]?\d{4,5}(?::\d{4})?(?:\s?(?:,|·|와|과|및)\s?\d{4,5}(?::\d{4})?(?=[와과을를은는이가의로]|\s*(?:[,·)]|$|인증|규격)))*/g;
+
 /** 문자열 하나에 문안 규칙 적용 */
 function copyRules(str, where, add, { isTitle = false } = {}) {
   const s = String(str);
@@ -102,7 +115,7 @@ function copyRules(str, where, add, { isTitle = false } = {}) {
   if (META_DOTS.test(s)) add('error', 'AT-18', where, '띄운 가운뎃점으로 나열한 메타 줄 — 문장이나 표로');
   if (/\d\s+(%|배(?![가-힣]))/.test(s)) add('error', 'CP-03', where, '%·배는 숫자에 붙여 씁니다(74%, 2배)');
   if (/\d(?:억|조|만)원/.test(s)) add('warn', 'CP-03', where, '「억 원」처럼 원은 띄어 씁니다');
-  if (/(?<![\d,.])\d{5,}(?![\d,])/.test(s.replace(/\[\^[^\]]+\]/g, ''))) add('warn', 'CP-03', where, '다섯 자리 이상 숫자는 천 단위 쉼표를 씁니다');
+  if (/(?<![\d,.])\d{5,}(?![\d,])/.test(s.replace(/\[\^[^\]]+\]/g, '').replace(STANDARD_NO, ''))) add('warn', 'CP-03', where, '다섯 자리 이상 숫자는 천 단위 쉼표를 씁니다');
   if (isTitle) {
     const em = titleEmphasis(s);
     if (em) add('error', 'AT-05', where, `제목 강조: ${em}`);
@@ -173,10 +186,22 @@ function lintSpec(file, add) {
   const briefDensity = brief?.density || 'standard';
   const deckDensity = spec.deck.density || 'standard';
   if (brief && briefDensity !== deckDensity) add('error', 'DS-34', 'deck.density', `deck.density ${deckDensity} ≠ 브리프 density ${briefDensity} — 브리프를 따릅니다`);
+  // DS-37 로고: 브리프 로고는 deck.logo로(표지 · 맺음 장)
+  if (brief?.brand?.logo && !spec.deck.logo) add('warn', 'DS-37', 'deck.logo', `브리프 로고(${brief.brand.logo})가 있는데 deck.logo가 비었습니다 — 표지 · 맺음 장에 로고가 빠집니다`);
+  for (const k of ['logo', 'logo-dark']) {
+    const f = spec.deck[k];
+    if (f && deck && !fs.existsSync(path.isAbsolute(f) ? f : path.join(deck, f))) add('warn', 'DS-37', `deck.${k}`, `로고 파일이 없습니다: ${f} — 덱 폴더 기준 경로(00_inbox/…)`);
+  }
+  if (brief?.citations) {
+    const want = String(brief.citations);
+    const got = spec.deck.citations || 'footer';
+    if (want !== got) add('warn', 'DV-09', 'deck.citations', `deck.citations ${spec.deck.citations || '(비움 = footer)'} ≠ 브리프 citations ${want} — 브리프를 따릅니다`);
+  }
   const briefSize = brief?.size || '16x9';
   const deckSize = spec.deck.size || '16x9';
   if (brief && briefSize !== deckSize) add('error', 'SIZE', 'deck.size', `deck.size ${deckSize} ≠ 브리프 size ${briefSize} — 브리프를 따릅니다`);
   const endings = new Map();
+  const titles = spec.deck.titles || 'phrase'; // 제목 체계(CP-01): phrase = 핵심구 제목 + 주장 부제(기본) · sentence = 새 체계 전 덱
   let run = { pattern: null, n: 0, from: null };
   let band = { n: 0, from: null }; // 숫자 띠 연속(DS-45) — 패턴과 상관없이 장 위 같은 자리에 띠가 이어지는 수
   for (const s of spec.slides) {
@@ -196,19 +221,30 @@ function lintSpec(file, add) {
     });
     if (s.section && CAPS_EYEBROW.test(s.section)) add('error', 'AT-06', at('section'), '섹션 이름을 대문자 눈썹으로 쓰지 않습니다');
     // 제목·부제 측정
+    let titleLines = 1;
+    const bodyHead = pat.chrome && !pat.auto && !['sources', 'agenda'].includes(s.pattern); // 핵심구 제목 + 주장 부제를 쓰는 본문 장
     if (s.title && !pat.auto) {
       const frame = !pat.chrome;
       const l = layoutText(tokens, { role: frame ? 'cover' : 'title', paras: [s.title], w: frame ? grid.span(0, 10).w : grid.titleW, balance: true, maxLines: 2 });
+      titleLines = l.lines;
       if (l.overflow || l.lines > 2) add('error', 'CP-01', at('title'), `제목이 ${l.lines}줄입니다(2줄 이내) — 줄입니다`);
-      else if (!frame && s.lead && l.lines === 2) add('warn', 'CP-01', at('title'), '부제가 있는 장은 제목 1줄을 권합니다 — 주장을 줄이거나 부제를 뺍니다');
-      if (pat.chrome && !['sources', 'agenda'].includes(s.pattern)) endings.set(s.id, ending(s.title));
+      else if (!frame && titles === 'phrase' && l.lines === 2) add('warn', 'CP-01', at('title'), '제목이 2줄입니다 — 판단만 남긴 핵심구 1줄로 줄이고 수단 · 근거는 부제로 내립니다');
+      else if (!frame && titles === 'sentence' && s.lead && l.lines === 2) add('warn', 'CP-01', at('title'), '부제가 있는 장은 제목 1줄을 권합니다 — 주장을 줄이거나 부제를 뺍니다');
+      if (bodyHead) {
+        const e = ending(s.title);
+        if (titles === 'sentence') endings.set(s.id, e);
+        else if (e !== '명사형') add('warn', 'CP-01', at('title'), `제목이 문장(${e})으로 끝납니다 — 판단이 담긴 핵심구(명사형)로 줄이고 문장은 부제로 내립니다`);
+      }
     }
     if (s.lead) {
-      // 본문 장 부제는 body 크기 · ink-2(patterns/common.js header와 같은 역할로 잰다)
-      const l = layoutText(tokens, { role: 'body', paras: [s.lead], w: grid.contentW, maxLines: 1 });
-      if (l.overflow || l.lines > 1) add('error', 'DS-30', at('lead'), `부제가 ${l.lines}줄입니다(1줄) — 줄입니다`);
+      // 본문 장 부제는 body 크기 · ink-2(patterns/common.js header와 같은 역할 · 같은 줄 한도로 잰다)
+      const max = leadLines(titleLines);
+      const l = layoutText(tokens, { role: 'body', paras: [s.lead], w: grid.contentW, maxLines: max, balance: max > 1 });
+      if (l.overflow || l.lines > max) add('error', 'DS-30', at('lead'), `부제가 ${l.lines}줄입니다(${max}줄까지 — 2줄은 제목이 1줄일 때만) — 줄입니다`);
       const ov = overlap(s.title || '', s.lead);
-      if (ov > 0.4) add('error', 'CP-02', at('lead'), `부제가 제목과 어절 ${Math.round(ov * 100)}% 겹칩니다 — 제목에 없는 새 정보로`);
+      if (ov > 0.4) add('error', 'CP-02', at('lead'), `부제가 제목과 어절 ${Math.round(ov * 100)}% 겹칩니다 — 제목에 없는 근거 · 수단 · 수치로`);
+    } else if (titles === 'phrase' && bodyHead && s.pattern !== 'team') {
+      add('warn', 'CP-02', at('lead'), '부제가 없습니다 — 제목(핵심구)을 받치는 주장 문장을 부제로 씁니다');
     }
     // 사실 참조
     const refs = new Set([...(s.footnotes || [])]);
@@ -245,7 +281,7 @@ function lintSpec(file, add) {
       if (!lifted) add('warn', 'DS-40', s.id, '표만 있는 장 — 강조 행(strong) · 강조 열(columns[].highlight) · 옆 숫자(aside) · 핵심 문장 띠(takeaway)로 핵심 값을 끌어냅니다');
     }
     if (s.pattern === 'panels' && s.panels && panelsTextOnly(s) && !s.kpis) add('warn', 'DS-40', s.id, '글 · 목록 칸만 있는 칸 배치 — 숫자 띠(kpis) · 표 · 차트 · 흐름 · 작은 카드 칸 가운데 하나로 시각 중심을 만듭니다');
-    if (Array.isArray(s.note) && s.note.length > 2) add('warn', 'DS-42', at('note'), `글 문단 ${s.note.length}개 — 2개까지. 숫자는 카드·차트로 꺼내고 나머지는 notes로`);
+    if (Array.isArray(s.note) && s.note.length > NOTE_MAX) add('warn', 'DS-42', at('note'), `글 문단 ${s.note.length}개 — ${NOTE_MAX}개까지. 숫자는 카드·차트로 꺼내고, 남는 설명은 발표형이면 notes로 · 읽기형이면 장을 나눕니다`);
     // 숫자 띠(DS-45): 실적 · 비율 · 규모만 — 단계 수 · 연도는 띠 값이 아니다. 띠는 4장 이상 잇지 않는다
     if (Array.isArray(s.kpis)) {
       s.kpis.forEach((k, i) => {
@@ -264,6 +300,22 @@ function lintSpec(file, add) {
     if (key === run.pattern) run.n += 1;
     else run = { pattern: key, n: 1, from: s.id };
     if (run.n === limit) add('warn', 'AT-24', run.from, s.pattern === 'panels' ? `같은 칸 배치(${panelSignature(s)})가 ${run.from}부터 ${limit}장째 이어집니다 — 배치나 구성 요소를 바꿉니다` : `${s.pattern} 패턴이 ${run.from}부터 4장째 이어집니다 — 구성을 바꿉니다`);
+  }
+  // AT-26 덱 전체 뼈대 비율 — 연속(AT-24)이 아니어도 같은 뼈대 · 아래 띠가 덱을 덮으면 템플릿처럼 읽힌다(2026-12-10 사용자 피드백)
+  const body = spec.slides.filter((s) => PATTERNS[s.pattern]?.chrome && !PATTERNS[s.pattern].auto && !PATTERNS[s.pattern].sparse);
+  if (body.length >= SKELETON.minBody) {
+    const sig = (s) => [
+      s.pattern === 'panels' && s.panels ? `panels(${panelSignature(s)})` : s.pattern,
+      s.kpis ? '숫자 띠' : '',
+      /"highlight":(true|\d|")/.test(JSON.stringify(s)) ? '강조' : '',
+      s.takeaway ? '핵심 문장 띠' : s.points ? '요점 상자' : '',
+    ].filter(Boolean).join(' + ');
+    const count = new Map();
+    for (const s of body) count.set(sig(s), [...(count.get(sig(s)) || []), s.id]);
+    const [top, ids] = [...count].sort((p, q) => q[1].length - p[1].length)[0];
+    if (ids.length / body.length > SKELETON.maxShare) add('warn', 'AT-26', ids[0], `같은 뼈대(${top})가 본문 ${body.length}장 중 ${ids.length}장(${Math.round((ids.length / body.length) * 100)}%) — ${Math.round(SKELETON.maxShare * 100)}% 이하로 패턴 · 강조 · 아래 칸을 섞습니다(${ids.slice(0, 6).join(', ')}${ids.length > 6 ? ' …' : ''})`);
+    const band = body.filter((s) => s.takeaway);
+    if (band.length / body.length > SKELETON.maxBand) add('warn', 'AT-26', band[0].id, `핵심 문장 띠가 본문 ${body.length}장 중 ${band.length}장(${Math.round((band.length / body.length) * 100)}%) — 결론 · 요청 · 조건이 있는 장에만, ${Math.round(SKELETON.maxBand * 100)}% 이하로. 빈칸은 정보로 채웁니다(DS-41)`);
   }
   const kinds = new Set(endings.values());
   if (kinds.size > 1) {
@@ -291,10 +343,20 @@ export function parseStoryline(text) {
   return slides;
 }
 
+/** 덱의 제목 체계 — deck.yaml의 deck.titles(없으면 phrase) */
+function titlesOf(deck) {
+  try {
+    return yaml.load(fs.readFileSync(path.join(deck, '03_spec', 'deck.yaml'), 'utf8'))?.deck?.titles || 'phrase';
+  } catch {
+    return 'phrase';
+  }
+}
+
 function lintStory(file, add) {
   const deck = deckOf(file);
   const facts = factMap(deck);
   const brief = deck ? briefOf(deck) : null;
+  const titles = deck ? titlesOf(deck) : 'phrase';
   const slides = parseStoryline(fs.readFileSync(file, 'utf8'));
   let tokens = null;
   let grid = null;
@@ -305,27 +367,39 @@ function lintStory(file, add) {
   for (const s of slides) {
     const t = s.fields['제목'];
     const lead = s.fields['부제'];
+    const kind = `${s.fields['패턴'] || ''} ${s.fields['장 유형'] || ''}`;
+    const body = !FRAME_KIND.test(kind) && !NOT_BODY.test(s.fields['장 유형'] || '') && !NOT_BODY.test(s.fields['패턴'] || '');
+    let titleLines = 1;
     if (t) {
       copyRules(t, `${s.id}.제목`, add, { isTitle: true });
       if (tokens) {
         const l = layoutText(tokens, { role: 'title', paras: [t], w: grid.titleW, balance: true, maxLines: 2 });
+        titleLines = l.lines;
         if (l.overflow || l.lines > 2) add('error', 'CP-01', `${s.id}.제목`, `제목이 ${l.lines}줄입니다(2줄 이내)`);
-        else if (lead && l.lines === 2 && !FRAME_KIND.test(`${s.fields['패턴'] || ''} ${s.fields['장 유형'] || ''}`)) {
-          add('warn', 'CP-01', `${s.id}.제목`, '부제가 있으면 제목 1줄을 권합니다');
-        }
+        else if (body && titles === 'phrase' && l.lines === 2) add('warn', 'CP-01', `${s.id}.제목`, '제목이 2줄입니다 — 핵심구 1줄로 줄이고 수단 · 근거는 부제로');
+        else if (body && titles === 'sentence' && lead && l.lines === 2) add('warn', 'CP-01', `${s.id}.제목`, '부제가 있으면 제목 1줄을 권합니다');
       }
+      if (body && titles === 'phrase' && ending(t) !== '명사형') add('warn', 'CP-01', `${s.id}.제목`, `제목이 문장(${ending(t)})으로 끝납니다 — 핵심구(명사형)로 줄이고 문장은 부제로`);
     }
     if (lead) {
       copyRules(lead, `${s.id}.부제`, add);
       const ov = overlap(t || '', lead);
       if (ov > 0.4) add('error', 'CP-02', `${s.id}.부제`, `부제가 제목과 어절 ${Math.round(ov * 100)}% 겹칩니다`);
+      if (tokens && body) {
+        const max = leadLines(titleLines);
+        const l = layoutText(tokens, { role: 'body', paras: [lead], w: grid.contentW, maxLines: max, balance: max > 1 });
+        if (l.overflow || l.lines > max) add('error', 'DS-30', `${s.id}.부제`, `부제가 ${l.lines}줄입니다(${max}줄까지 — 2줄은 제목이 1줄일 때만)`);
+      }
+    } else if (body && titles === 'phrase' && t) {
+      add('warn', 'CP-02', `${s.id}.부제`, '부제가 없습니다 — 제목(핵심구)을 받치는 주장 문장을 부제로');
     }
     for (const id of (s.fields['근거'] || '').match(/F-\d+[a-z]?/g) || []) {
       if (!facts.has(id)) add('error', 'RS-01', `${s.id}.근거`, `facts.yaml에 없는 사실 ${id}`);
     }
   }
   const want = Number(brief?.length);
-  if (want && slides.length && Math.abs(slides.length - want) / want > 0.2) add('warn', 'SL-09', 'storyline', `장 ${slides.length}개 — 브리프 분량 ${want}장과 20% 넘게 다릅니다`);
+  const body = slides.filter((s) => !NOT_BODY.test(s.fields['장 유형'] || '') && !NOT_BODY.test(s.fields['패턴'] || ''));
+  if (want && body.length && Math.abs(body.length - want) / want > 0.2) add('warn', 'SL-09', 'storyline', `본문 ${body.length}장(틀 · 출처 장 ${slides.length - body.length}장 제외) — 브리프 분량 약 ${want}장 내외와 20% 넘게 다릅니다`);
 }
 
 function lintBrief(file, add) {
@@ -345,6 +419,13 @@ function lintBrief(file, add) {
   if (b.length && !/^\d+$/.test(String(b.length))) add('error', 'BRIEF', 'brief.length', '본문 장 수를 숫자로 씁니다');
   if (b.size && !['16x9', '4x3', 'a4'].includes(String(b.size))) add('error', 'BRIEF', 'brief.size', '16x9 · 4x3 · a4 가운데 하나');
   if (b.research && !['none', 'augment', 'full'].includes(String(b.research))) add('error', 'BRIEF', 'brief.research', 'none(받은 자료만) · augment(보강) · full(전면 조사) 가운데 하나');
+  if (b.citations && !CITATIONS.includes(String(b.citations))) add('error', 'BRIEF', 'brief.citations', 'chapter(뒷장에 모아서) · footer(장 아래에) · none(표기 안 함) 가운데 하나');
+  const logo = b.brand?.logo;
+  if (logo) {
+    if (!/\.(png|jpe?g)$/i.test(String(logo))) add('error', 'BRIEF', 'brief.brand.logo', `PNG · JPG 파일이어야 합니다: ${logo}`);
+    else if (!fs.existsSync(path.resolve(path.dirname(file), String(logo)))) add('error', 'BRIEF', 'brief.brand.logo', `파일이 없습니다: ${logo} — 덱 폴더 기준 경로(00_inbox/…)`);
+  }
+  if (String(b.size) === 'a4' && b.mode === 'present') add('warn', 'DS-36', 'brief.mode', 'A4 가로는 출력 · 제출용입니다 — 화면 발표가 아니면 read(읽기형)로. 발표형은 글이 적고 커서 종이에서 비어 보입니다');
 }
 
 function lintFactsFile(file, add) {

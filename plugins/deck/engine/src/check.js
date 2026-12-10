@@ -208,6 +208,8 @@ export async function check({ deckDir, outDir, specPath, qaDir }) {
           const breaks = midWordBreaks(original, a.lines);
           if (breaks.length) fail(r, `${el.id}: 한글 어절 중간 줄바꿈 ${breaks.map((b) => `「${b.before}|${b.after}」`).join(' ')}`);
           if (el.role === 'title' && a.lineCount > 2) fail(r, `${el.id}: 제목 ${a.lineCount}줄(최대 2줄)`);
+          // 부제는 예측한 제목 줄 수 아래에 놓인다 — 실제 제목이 더 길면 둘째 줄이 부제를 덮는다(DS-30)
+          if (el.role === 'title' && a.lineCount > predicted && sl.elements.some((e) => e.id === `${sl.id}.lead`)) fail(r, `${el.id}: 제목이 실제 ${a.lineCount}줄(예측 ${predicted}줄) — 부제를 덮습니다. 제목을 줄입니다`);
           if (a.lineCount > predicted) {
             const inset = el.inset ? el.inset[2] + el.inset[3] : 0;
             const boxH = el.box[3] - inset;

@@ -228,7 +228,7 @@ const COMMANDS = {
   },
 
   async patterns(pos, flags) {
-    const { catalog } = await import('./patterns/index.js');
+    const { catalog, commonBudget } = await import('./patterns/index.js');
     const list = catalog();
     if (flags.json) {
       console.log(JSON.stringify(list, null, 1));
@@ -241,7 +241,8 @@ const COMMANDS = {
       if (p.fields.length) console.log(`칸: ${p.fields.join(', ')}`);
       for (const b of p.budget) console.log(`- ${b}`);
     }
-    console.log('\n모든 장 공통: id(sNN) · pattern · title(액션 타이틀, 2줄 이내) · section · lead(1줄) · footnotes · notes');
+    console.log('');
+    for (const line of commonBudget()) console.log(line);
     return 0;
   },
 
@@ -270,7 +271,7 @@ const COMMANDS = {
   // ── 하네스: 덱 만들기 · 진행 상태 ─────────────────────
   /** 착수 입력 화면 — 로컬 서버로 띄우고 제출 한 번을 기다린다(Claude는 백그라운드로 실행) */
   async intake(pos, flags) {
-    const { startIntake, openBrowser } = await import('./intake.js');
+    const { startIntake, openBrowser, SCHEMA_PATH } = await import('./intake.js');
     const deckDir = resolveDeck(pos[0]);
     const timeoutMin = Number(flags.timeout) || 60;
     const s = await startIntake({ deckDir, timeoutMs: timeoutMin * 60 * 1000 });
@@ -284,7 +285,12 @@ const COMMANDS = {
     }
     const v = r.values;
     console.log(`제출 받음: ${path.relative(PROJECT, path.join(deckDir, 'brief.md'))} · intake.json`);
-    console.log(`  ${v.title} · ${v.mode} · ${v.size} · ${v.length}장 · 리서치 ${v.research} · 포인트 컬러 ${v['brand.accent'] || '무채색'}`);
+    const { intakeNotes } = await import('./intake-rules.js');
+    const schema = JSON.parse(fs.readFileSync(SCHEMA_PATH, 'utf8'));
+    const label = (k) => schema.fields.find((f) => f.key === k)?.options?.find((o) => o.value === v[k])?.label || v[k];
+    const unit = schema.fields.find((f) => f.key === 'length')?.unit || '장';
+    console.log(`  ${v.title} · ${label('mode')} · ${label('size')} · 본문 ${v.length}${unit} · 리서치 ${label('research')} · 출처 ${label('citations')} · 포인트 컬러 ${v['brand.accent'] || '무채색'} · 로고 ${v['brand.logo'] || '없음'}`);
+    for (const n of intakeNotes(schema, v)) console.log(`  안내: ${n}`);
     console.log(`  자료 ${r.files.length}개${r.files.length ? `: ${r.files.join(', ')}` : ''}`);
     return 0;
   },
@@ -564,6 +570,27 @@ const COMMANDS = {
     return selftest({ live: !!flags.live });
   },
 
+  /** logo ink <파일> [--color hex|토큰] [덱] — 보이는 픽셀을 한 색으로 칠한 가공본을 같은 폴더에 새 파일로(원본은 그대로, DS-37) */
+  async logo(pos, flags) {
+    const [sub, file] = pos;
+    if (sub !== 'ink' || !file) {
+      console.log('사용: deck logo ink <PNG 파일> [--color 1D1D1F|FFFFFF|토큰]  — 밝은 바탕에는 잉크색(기본), 어두운 면에는 --color FFFFFF');
+      return 1;
+    }
+    const { tintPNG } = await import('./png.js');
+    const { loadTokens } = await import('./tokens.js');
+    const src = path.resolve(file);
+    if (!/\.png$/i.test(src) || !fs.existsSync(src)) throw new Error(`PNG 파일이 아닙니다: ${file}`);
+    const tk = loadTokens({ deck: {} });
+    const color = tk.color(flags.color || 'ink');
+    const out = tintPNG(fs.readFileSync(src), color);
+    if (!out) throw new Error('읽지 못하는 PNG 형식입니다(8비트 · 비인터레이스만) — 그림 프로그램에서 PNG-24로 다시 저장합니다');
+    const dest = src.replace(/\.png$/i, color === 'FFFFFF' ? '-white.png' : '-ink.png');
+    if (fs.existsSync(dest)) throw new Error(`이미 있습니다: ${path.relative(process.cwd(), dest)} — 지우거나 이름을 바꾼 뒤 다시`);
+    fs.writeFileSync(dest, out);
+    console.log(`가공본: ${path.relative(process.cwd(), dest)} (#${color}) — deck.yaml의 ${color === 'FFFFFF' ? 'logo-dark' : 'logo'}에 적습니다`);
+    return 0;
+  },
   async use(pos) {
     const deckDir = resolveDeck(pos[0]);
     fs.mkdirSync(DECKS, { recursive: true });
@@ -582,6 +609,7 @@ const HELP = `사용: deck <명령> [인자] [덱] [옵션]   (덱을 빼면 dec
   wait "무엇" · received "무엇" · note "한 줄"
 리서치·검사
   facts check|merge · story · lint [파일] [--rules] [--json] · patterns [--json] · icons [영어 낱말] [--limit N]
+  logo ink <PNG> [--color FFFFFF]                  로고 가공본(잉크색 · 흰색)을 같은 폴더에 새 파일로 — 바탕에 묻히는 로고(DS-37)
 만들기
   render [--force] [--timeout 초] [--no-query]   작업본(04_out/work)에 덮어씀 = build → pdf → shots → check
   snapshot [--force]                              작업본을 보여 줄 판(vN)으로 고정 — 시안 · 수정본 확인 때만
@@ -604,6 +632,11 @@ export async function main(argv) {
   if (!cmd || cmd === 'help' || !COMMANDS[cmd]) {
     console.log(HELP);
     return cmd && cmd !== 'help' ? 1 : 0;
+  }
+  // 명령 뒤에 --help가 붙으면 도움말만 — 예전에는 무시하고 명령을 그대로 실행해 원치 않는 판이 생겼다
+  if (flags.help) {
+    console.log(HELP);
+    return 0;
   }
   try {
     return await COMMANDS[cmd](pos, flags);

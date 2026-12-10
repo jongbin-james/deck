@@ -1,18 +1,19 @@
 {
-  "$comment": "착수 질문의 정본 — HTML 입력 화면(deck intake)과 채팅 선택 창(AskUserQuestion)이 모두 이 파일에서 칸 · 선택지 · 기본값을 가져온다. brief.md 앞머리 칸 이름과 같다. round: 1(먼저 묻는 것) · 2(그다음) · 0(추론해서 채우고 사후 한 줄 고지). section: basic(입력 화면에 항상 보임) · detail(접힘).",
-  "version": 1,
+  "$comment": "착수 질문의 정본 — HTML 입력 화면(deck intake)과 채팅 선택 창(AskUserQuestion)이 모두 이 파일에서 칸 · 선택지 · 기본값을 가져온다. 칸 이름은 brief.md 앞머리 칸과 같다(예외: mode의 dense는 브리프에 mode: read + density: dense로 쓴다). round: 1(먼저 묻는 것) · 2(그다음) · 0(추론해서 채우고 사후 한 줄 고지). section: basic(입력 화면에 항상 보임) · detail(접힘). recommend: 용도 권장 — 읽는 법은 engine/src/intake-rules.js. notes: 고른 값 조합에 띄우는 안내.",
+  "version": 2,
   "fields": [
     { "key": "title", "label": "제목", "type": "text", "required": true, "round": 0, "section": "basic", "placeholder": "예: 2027 물류 통합 제안" },
     { "key": "overview", "label": "개요", "type": "textarea", "required": true, "round": 0, "section": "basic", "brief": "body:개요", "placeholder": "무엇을 왜 누구에게 — 아는 만큼 적어 주세요" },
-    { "key": "files", "label": "자료 첨부", "type": "files", "required": false, "round": 0, "section": "basic", "brief": "inbox", "hint": "엑셀 · PDF · 이전 덱 · 로고 · 사진" },
+    { "key": "files", "label": "자료 첨부", "type": "files", "required": false, "round": 0, "section": "basic", "brief": "inbox", "hint": "엑셀 · PDF · 이전 덱 · 사진 — 로고는 아래 로고 칸에" },
     {
-      "key": "mode", "label": "용도", "type": "choice", "required": true, "round": 1, "section": "basic", "default": "present",
+      "key": "mode", "label": "용도", "type": "choice", "required": true, "round": 1, "section": "basic", "default": "present", "brief": "mode+density",
       "options": [
         { "value": "present", "label": "발표형", "hint": "화면에 띄우고 말로 보충 — 글이 적고 큼" },
-        { "value": "read", "label": "읽기형", "hint": "메일 · 출력으로 혼자 읽힘 — 문장이 완결" }
+        { "value": "read", "label": "읽기형", "hint": "메일 · 출력으로 혼자 읽힘 — 문장이 완결" },
+        { "value": "dense", "label": "조밀 읽기형", "hint": "서면 제출 · 긴 제안서 — 장마다 표 · 차트 · 근거를 촘촘히" }
       ]
     },
-    { "key": "length", "label": "분량(본문 장 수)", "type": "number", "required": true, "round": 1, "section": "basic", "default": 10, "min": 3, "max": 80, "hint": "표지 · 출처 장 제외" },
+    { "key": "length", "label": "분량", "type": "number", "required": true, "round": 1, "section": "basic", "default": 10, "min": 3, "max": 80, "hint": "본문 기준 대략의 장 수 — 내용에 맞춰 ±20% 안에서 정합니다. 표지 · 목차 · 간지 · 출처 장은 빼고 셉니다", "unit": "장 내외" },
     {
       "key": "size", "label": "사이즈", "type": "choice", "required": true, "round": 1, "section": "basic", "default": "16x9",
       "options": [
@@ -30,6 +31,14 @@
       ]
     },
     {
+      "key": "citations", "label": "출처 표기", "type": "choice", "required": true, "round": 2, "section": "basic", "default": "chapter",
+      "options": [
+        { "value": "chapter", "label": "뒷장에 모아서", "hint": "본문 숫자에 작은 번호(2-13)만 달고, 출처 표는 맨 뒤 장에" },
+        { "value": "footer", "label": "장 아래에", "hint": "그 장에서 쓴 출처를 장 아래 한 줄로" },
+        { "value": "none", "label": "표기 안 함", "hint": "화면에 출처를 적지 않음 — 숫자와 근거 연결은 안에서 그대로 검사" }
+      ]
+    },
+    {
       "key": "brand.accent", "label": "포인트 컬러", "type": "color", "required": false, "round": 2, "section": "basic", "default": "",
       "swatches": [
         { "value": "#2563EB", "label": "blue-600" },
@@ -42,9 +51,28 @@
       ],
       "hint": "브랜드 색이 있으면 hex로 — 채팅에서는 주제에 맞는 후보 3개 + 무채색 + 직접 입력"
     },
+    { "key": "brand.logo", "label": "로고", "type": "file", "required": false, "round": 2, "section": "basic", "accept": [".png", ".jpg", ".jpeg"], "brief": "inbox", "hint": "PNG(투명 배경) 권장 — 표지와 맺음 장에 들어갑니다" },
     { "key": "audience", "label": "청중", "type": "text", "required": false, "round": 2, "section": "detail", "ask_if": "not_inferable", "placeholder": "예: 고객사 물류팀장 · 구매 담당" },
     { "key": "decision", "label": "원하는 결정", "type": "text", "required": false, "round": 2, "section": "detail", "ask_if": "not_inferable", "placeholder": "예: 다음 달 시범 운영 합의" },
-    { "key": "deadline", "label": "마감", "type": "date", "required": false, "round": 2, "section": "detail" },
+    { "key": "deadline", "label": "마감", "type": "date", "required": false, "round": 0, "section": "detail" },
     { "key": "confidential_terms", "label": "검색 금지어", "type": "tags", "required": false, "round": 2, "section": "detail", "ask_if": "research!=none", "open_if": "research!=none", "hint": "웹 검색에 넣으면 안 되는 이름 · 수치 — 쉼표로 구분" }
+  ],
+  "recommend": {
+    "$comment": "용도(mode) 기본 선택 — 유형 표가 먼저, 없으면 사이즈 표, 없으면 fallback. 그 결과가 발표형이 아니고 본문이 dense_from장 이상이면 조밀 읽기형. 유형을 모르면 type_words(제목 · 개요에 든 낱말)로 짐작한다",
+    "type": { "proposal": "read", "report": "read", "strategy": "read", "ir": "present", "training": "present", "product": "present" },
+    "size": { "a4": "read" },
+    "fallback": "present",
+    "dense_from": 31,
+    "type_words": {
+      "ir": ["투자", "IR", "시리즈", "밸류", "피치"],
+      "proposal": ["제안", "RFP", "입찰", "수주", "견적"],
+      "report": ["보고", "실적", "월간", "분기", "결과"],
+      "strategy": ["전략", "방향", "로드맵", "선택지"],
+      "training": ["교육", "온보딩", "매뉴얼", "가이드"],
+      "product": ["제품 소개", "서비스 소개", "출시", "론칭"]
+    }
+  },
+  "notes": [
+    { "when": {"size": "a4", "mode": "present"}, "text": "A4 가로는 보통 출력 · 제출용입니다. 화면 발표가 아니면 읽기형을 권합니다 — 발표형은 글이 적고 커서 종이에서는 비어 보입니다" }
   ]
 }

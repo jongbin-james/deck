@@ -9,7 +9,8 @@ import http from 'node:http';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { Readable, Transform } from 'node:stream';
-import { ROOT } from './tokens.js';
+import { ROOT, readFrontmatter } from './tokens.js';
+import { briefMode } from './intake-rules.js';
 
 export const SCHEMA_PATH = path.join(ROOT, 'templates', 'intake.schema.json');
 /** 화면 파일 — 배포판은 DECK_INTAKE_HTML로 플러그인 안 경로를 준다 */
@@ -42,7 +43,7 @@ export function validateFields(raw, schema = loadSchema()) {
   const values = {};
   const errors = [];
   for (const f of schema.fields) {
-    if (f.type === 'files') continue;
+    if (f.type === 'files' || f.type === 'file') continue; // 파일은 업로드 때 저장하고 경로를 넣는다(로고 → brand.logo)
     let v = raw?.[f.key];
     if (v == null || v === '') v = f.default ?? '';
     if (f.type === 'choice') {
@@ -87,20 +88,35 @@ export function setFrontmatter(text, key, value) {
   return fm + text.slice(m[0].length);
 }
 
+/** 화면 값 → 브리프 앞머리 칸. 용도 dense(조밀 읽기형)는 mode: read + density: dense로 */
+export function briefFields(values) {
+  const out = {};
+  for (const [k, v] of Object.entries(values)) {
+    if (k === 'overview') continue;
+    if (k === 'mode') Object.assign(out, briefMode(v));
+    else out[k] = v;
+  }
+  return out;
+}
+
+/** 로고 파일 검사 — 확장자가 스키마 accept 안이면 null, 아니면 오류 문장 */
+export function logoProblem(name, schema = loadSchema()) {
+  const f = schema.fields.find((x) => x.key === 'brand.logo');
+  const ok = (f?.accept || []).map((e) => e.toLowerCase());
+  return ok.includes(path.extname(String(name)).toLowerCase()) ? null : `${f?.label || '로고'}: ${ok.join(' · ')} 파일만`;
+}
+
 /** 검사한 값 · 저장한 파일을 brief.md에 쓴다 — 앞머리 칸 + 「개요」 · 「받은 자료」 절 */
 export function applyIntake(deckDir, values, saved = []) {
   const file = path.join(deckDir, 'brief.md');
   let text = fs.readFileSync(file, 'utf8');
-  for (const [k, v] of Object.entries(values)) {
-    if (k === 'overview') continue;
-    text = setFrontmatter(text, k, v);
-  }
+  for (const [k, v] of Object.entries(briefFields(values))) text = setFrontmatter(text, k, v);
   const section = (title, body) => {
     const re = new RegExp(`(^## ${title}[^\\n]*\\n)(<!--[\\s\\S]*?-->\\n)?`, 'm');
     text = re.test(text) ? text.replace(re, (_, h) => `${h}${body}\n`) : `${text.trimEnd()}\n\n## ${title}\n${body}\n`;
   };
   if (values.overview) section('개요', values.overview);
-  if (saved.length) section('받은 자료 · 더 받으면 좋은 자료', saved.map((s) => `- ${s}`).join('\n'));
+  if (saved.length) section('받은 자료 · 더 받으면 좋은 자료', saved.map((s) => `- ${s}${s === values['brand.logo'] ? ' — 로고' : ''}`).join('\n'));
   fs.writeFileSync(file, text);
   return file;
 }
@@ -151,7 +167,14 @@ export function startIntake({ deckDir, htmlPath = INTAKE_HTML, port = 0, maxByte
       });
       return res.end(html);
     }
-    if (req.method === 'GET' && url.pathname === '/api/ping') return send(res, 200, { ok: true, slug, maxBytes });
+    if (req.method === 'GET' && url.pathname === '/api/ping') {
+      // 화면이 용도 권장에 쓰는 유형(deck init <slug> <유형>으로 정했으면)
+      let type = '';
+      try {
+        type = String(readFrontmatter(fs.readFileSync(path.join(deckDir, 'brief.md'), 'utf8'))?.type || '');
+      } catch {}
+      return send(res, 200, { ok: true, slug, maxBytes, type });
+    }
     if (req.method === 'POST' && url.pathname === '/api/submit') {
       const origin = req.headers.origin;
       if (origin && ![`http://127.0.0.1:${addr.port}`, `http://localhost:${addr.port}`].includes(origin)) return send(res, 403, { error: '다른 곳에서 온 제출은 받지 않습니다' });
@@ -178,6 +201,11 @@ export function startIntake({ deckDir, htmlPath = INTAKE_HTML, port = 0, maxByte
           return send(res, 400, { error: '칸 값을 읽지 못했습니다' });
         }
         const { values, errors } = validateFields(raw);
+        const logo = form.get('logo');
+        if (logo && typeof logo !== 'string') {
+          const bad = logoProblem(logo.name);
+          if (bad) errors.push(bad);
+        }
         if (errors.length) {
           busy = false;
           return send(res, 400, { error: errors.join(' · ') });
@@ -190,6 +218,12 @@ export function startIntake({ deckDir, htmlPath = INTAKE_HTML, port = 0, maxByte
           const to = uniquePath(inbox, safeName(f.name));
           fs.writeFileSync(to, Buffer.from(await f.arrayBuffer()));
           saved.push(`00_inbox/${path.basename(to)}`);
+        }
+        if (logo && typeof logo !== 'string') {
+          const to = uniquePath(inbox, safeName(logo.name));
+          fs.writeFileSync(to, Buffer.from(await logo.arrayBuffer()));
+          values['brand.logo'] = `00_inbox/${path.basename(to)}`;
+          saved.push(values['brand.logo']);
         }
         applyIntake(deckDir, values, saved);
         fs.writeFileSync(path.join(deckDir, 'intake.json'), JSON.stringify({ at: new Date().toISOString(), source: 'intake-ui', values, files: saved }, null, 1));

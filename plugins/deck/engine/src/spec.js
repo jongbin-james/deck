@@ -39,7 +39,10 @@ export function deckSchema() {
           language: { type: 'string' },
           density: { enum: ['standard', 'dense'] },
           size: { enum: ['16x9', '4x3', 'a4'] }, // 슬라이드 크기(DESIGN.md sizes) — 브리프 size를 따른다 // dense = 조밀 읽기형(DESIGN.md §4.2) — read 모드에서만
-          citations: { enum: ['footer', 'chapter'] }, // chapter = 「챕터-순번」 위첨자 + 장 아래 번호만 + 출처 표
+          citations: { enum: ['footer', 'chapter', 'none'] }, // chapter = 「챕터-순번」 위첨자 + 출처 표 · footer = 장 아래 출처 줄 · none = 화면에 표기 안 함(사실 연결은 그대로 검사)
+          logo: { type: 'string' }, // 표지 · 맺음 장 로고(DS-37) — 브리프 brand.logo 경로
+          'logo-dark': { type: 'string' }, // 어두운 맺음 · 간지 장용 밝은 로고(선택)
+          titles: { enum: ['phrase', 'sentence'] }, // 제목 체계(CP-01) — 비우면 phrase(핵심구 제목 + 주장 부제). sentence = 새 체계 전 덱(주장 문장 제목)
         },
       },
       slides: { type: 'array', minItems: 1, items: slide },

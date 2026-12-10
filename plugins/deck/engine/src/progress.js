@@ -111,6 +111,9 @@ export function checks(deck, n, { lab = isLab() } = {}) {
     add('brief.confidential_terms 칸 있음(없으면 [])', Array.isArray(b.confidential_terms));
     const acc = b.brand?.accent;
     add('brief.brand.accent는 비우거나 6자리 hex', !!parsed && (!acc || /^#?[0-9A-Fa-f]{6}$/.test(String(acc))));
+    add('brief.citations는 비우거나 chapter|footer|none', !b.citations || ['chapter', 'footer', 'none'].includes(String(b.citations)));
+    const logo = b.brand?.logo;
+    add('brief.brand.logo는 비우거나 덱 폴더 안 PNG · JPG 파일', !logo || (/\.(png|jpe?g)$/i.test(String(logo)) && exists(p(deck, String(logo)))));
   }
   if (n === 2) {
     const research = researchOf(deck);
@@ -158,7 +161,9 @@ export function checks(deck, n, { lab = isLab() } = {}) {
     if (lint) add(`deck lint 오류 0${lint.errors ? ` — ${lint.errors}건` : ''}`, lint.errors === 0);
     // 시각 중심(DESIGN.md §4.1): 본문 아래가 크게 빈 장 · 표만 있는 장이 남으면 완료가 아니다
     const empty = (issues || []).filter((i) => i.rule === 'DS-41').map((i) => i.slide);
-    add(`본문 아래가 크게 빈 장 없음(DS-41)${empty.length ? ` — ${empty.join(', ')}` : ''}`, !!issues && empty.length === 0);
+    add(`본문 안이 크게 빈 장 없음(DS-41)${empty.length ? ` — ${empty.join(', ')}` : ''}`, !!issues && empty.length === 0);
+    const hollow = (issues || []).filter((i) => i.rule === 'DS-46').map((i) => i.slide);
+    add(`속 빈 면 없음(DS-46)${hollow.length ? ` — ${hollow.join(', ')}` : ''}`, !!issues && hollow.length === 0);
     if (lint) {
       const tableOnly = lint.results.flatMap((r) => r.items).filter((i) => i.rule === 'DS-40').map((i) => i.where);
       add(`표만 있는 장 없음(DS-40)${tableOnly.length ? ` — ${tableOnly.join(', ')}` : ''}`, tableOnly.length === 0);

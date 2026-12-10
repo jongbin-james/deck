@@ -2,10 +2,10 @@
 // 패턴: cards(큰 숫자 카드) · compare(비교) · timeline(타임라인) · merge(합류)
 // 공통 부품: bottomSlots(요점 상자 points · 핵심 문장 띠 takeaway — 모든 본문 장) · asideCards(옆 숫자 — chart·table)
 // 카드 = 면(rect) + 그 위 글상자. 면 색·여백·간격은 DESIGN.md card 토큰, 크기는 type 토큰에서만 온다.
-import { text, icon, unitGap } from './common.js';
-import { layoutText, lineWidth } from '../text.js';
-import { loadFont } from '../fonts.js';
+import { text, icon } from './common.js';
+import { layoutText } from '../text.js';
 import { checkStepIcons } from '../icons.js';
+import { valueTokens, valueWidth, valueUnit, labelParas } from './value.js';
 
 const noteSchema = { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 2 };
 const valueSchema = { type: ['string', 'number'] };
@@ -15,6 +15,7 @@ const cardItemSchema = {
   properties: {
     value: valueSchema, unit: { type: 'string' }, label: { type: 'string' }, desc: { type: 'string' },
     status: { type: 'string' }, tone: { enum: ['accent', 'muted'] }, icon: { type: 'string' },
+    quiet: { type: 'boolean' }, // 맥락 숫자(교체 전 · 비교 기준) — 크기는 그대로, 색 · 굵기만 낮춘다(DS-01)
   },
 };
 
@@ -27,29 +28,8 @@ function groupIcons(ctx, items, id) {
   return used ? ctx.tokens.icon() : null;
 }
 
-/** 글꼴의 기준선 비율(줄 상자 위에서 기준선까지 / 줄 높이) — 숫자와 단위의 기준선을 맞춘다 */
-function baselineRatio(ps) {
-  const f = loadFont(ps);
-  return f.ascent / (f.ascent - f.descent);
-}
-
-/** 숫자 상자 여유 폭(숫자와 단위 사이 간격). 줄바꿈은 nowrap으로 막는다 */
-const valuePad = (vs) => Math.ceil(vs.size * 0.06);
-
-/** 숫자 + 단위의 폭(pt) */
-function valueWidth(ctx, it, role) {
-  const { tokens } = ctx;
-  const vs = tokens.style(role);
-  let w = lineWidth(tokens, role, String(it.value)) + valuePad(vs);
-  if (it.unit) {
-    const us = tokens.style('lead', { weight: strong(ctx) });
-    w += unitGap(tokens) + lineWidth(tokens, 'lead', it.unit, strong(ctx)) + Math.ceil(us.size * 0.1);
-  }
-  return w;
-}
-
-/** 한 묶음의 숫자 크기: number가 모두 들어가면 number, 아니면 cover(한 장 안 숫자는 같은 크기) */
-function valueRole(ctx, items, inner, id, roles = ['number', 'cover']) {
+/** 한 묶음의 숫자 크기(DS-18): 앞 단계가 모두 들어가면 그 단계, 아니면 다음 단계(한 장 안 숫자는 같은 크기) */
+function valueRole(ctx, items, inner, id, roles = [valueTokens(ctx.tokens).role]) {
   const vals = items.filter((it) => it.value != null);
   if (!vals.length) return null;
   for (const role of roles) if (vals.every((it) => valueWidth(ctx, it, role) <= inner)) return role;
@@ -57,29 +37,11 @@ function valueRole(ctx, items, inner, id, roles = ['number', 'cover']) {
   return roles[roles.length - 1];
 }
 
-/** 큰 숫자 + 단위. 숫자 상자는 잰 폭만큼, 단위는 그 오른쪽에 기준선을 맞춰 놓는다. 반환 { els, h } */
-function valueBlock(ctx, id, x, y, it, role, color) {
-  const { tokens } = ctx;
-  const vs = tokens.style(role);
-  const val = String(it.value);
-  const vw = lineWidth(tokens, role, val) + valuePad(vs);
-  const els = [text(ctx, `${id}.value`, role, { x, y, w: vw }, [val], { maxLines: 1, color, nowrap: true })];
-  if (it.unit) {
-    const us = tokens.style('lead', { weight: strong(ctx) });
-    const uw = lineWidth(tokens, 'lead', it.unit, strong(ctx)) + Math.ceil(us.size * 0.1);
-    const base = y + vs.lineSpacing * baselineRatio(vs.ps);
-    const uy = base - us.lineSpacing * baselineRatio(us.ps);
-    els.push(text(ctx, `${id}.unit`, 'lead', { x: x + vw + unitGap(tokens), y: uy, w: uw }, [it.unit], { maxLines: 1, weight: strong(ctx), color, nowrap: true }));
-  }
-  return { els, h: vs.lineSpacing };
-}
-
-/** 카드 글 단락: 이름(600) · 설명(ink-2) · 상태(600, 강조색 또는 ink-2) */
+/** 카드 글 단락: 이름(label-weight) · 설명(ink-2) · 상태(600 — tone: accent일 때만 강조색, muted면 ink-2, 기본 ink) */
 function cardParas(ctx, it, onAccent) {
   const C = ctx.tokens.card();
-  const p = [{ text: it.label, role: 'body', weight: strong(ctx), color: onAccent ? 'on-accent' : 'ink' }];
-  if (it.desc) p.push({ text: it.desc, role: 'body', color: onAccent ? 'on-accent' : 'ink-2', gapBefore: 4 });
-  if (it.status) p.push({ text: it.status, role: 'body', weight: strong(ctx), color: onAccent ? 'on-accent' : it.tone === 'muted' ? 'ink-2' : 'accent', gapBefore: C.stack });
+  const p = labelParas(ctx, it, { hero: onAccent, descGap: 4 });
+  if (it.status) p.push({ text: it.status, role: 'body', weight: strong(ctx), color: onAccent ? 'on-accent' : it.tone === 'muted' ? 'ink-2' : it.tone === 'accent' ? 'accent' : 'ink', gapBefore: C.stack });
   return p;
 }
 
@@ -101,7 +63,7 @@ function drawCard(ctx, id, box, it, opts) {
   const { tokens } = ctx;
   const C = tokens.card();
   const hero = !!opts.hero;
-  const els = [{ kind: 'rect', id: `${id}.box`, x: box.x, y: box.y, w: box.w, h: box.h, fill: hero ? C.highlightFill : opts.fill || C.fill, radius: tokens.fm.radius.box }];
+  const els = [{ kind: 'rect', id: `${id}.box`, x: box.x, y: box.y, w: box.w, h: box.h, fill: hero ? C.highlightFill : opts.fill || C.fill, radius: tokens.fm.radius.box, face: true }];
   const x = box.x + C.pad;
   const iw = box.w - 2 * C.pad;
   let y = box.y + C.pad;
@@ -112,7 +74,7 @@ function drawCard(ctx, id, box, it, opts) {
   }
   const hasValue = opts.role && it.value != null;
   if (hasValue) {
-    const vb = valueBlock(ctx, id, x, y, it, opts.role, hero ? 'on-accent' : opts.valueColor || 'ink');
+    const vb = valueUnit(ctx, id, x, y, it, opts.role, { hero, color: opts.valueColor });
     els.push(...vb.els);
     y += vb.h + C.stack;
   }
@@ -133,7 +95,7 @@ function noteBelow(ctx, s, a, y) {
 // ── 공통 부품: 아래 칸(요점 상자 · 핵심 문장 띠) ─────────────
 export const KPIS_SCHEMA = {
   type: 'array', minItems: 2, maxItems: 6,
-  items: { type: 'object', required: ['value', 'label'], properties: { value: valueSchema, unit: { type: 'string' }, label: { type: 'string' }, desc: { type: 'string' }, highlight: { type: 'boolean' } } },
+  items: { type: 'object', required: ['value', 'label'], properties: { value: valueSchema, unit: { type: 'string' }, label: { type: 'string' }, desc: { type: 'string' }, highlight: { type: 'boolean' }, quiet: { type: 'boolean' } } },
 };
 
 export const SLOT_FIELDS = {
@@ -170,11 +132,7 @@ export function bottomSlots(ctx, s, a) {
     const ic = groupIcons(ctx, s.points, `${s.id}.points`);
     const pad = C.pad - 4;
     const inset = [pad, pad, pad, pad + (ic ? ic.size + ic.gap : 0)];
-    const parasOf = (p) => {
-      const out = [{ text: p.label, role: 'body', weight: strong(ctx), color: 'ink' }];
-      if (p.desc) out.push({ text: p.desc, role: 'body', color: 'ink-2', gapBefore: 4 });
-      return out;
-    };
+    const parasOf = (p) => labelParas(ctx, p, { descGap: 4 });
     const h = Math.max(...s.points.map((p) => layoutText(tokens, { role: 'body', paras: parasOf(p), w: w - 2 * pad }).height)) + inset[2] + inset[3];
     const y = bottom - h;
     s.points.forEach((p, i) => {
@@ -193,8 +151,8 @@ export function bottomSlots(ctx, s, a) {
 
 // ── 공통 부품: 숫자 띠(본문 위 한 줄) ───────────────────────
 /**
- * 숫자 띠: 본문 위에 숫자 카드를 한 줄로. 값 = title 크기(강조색), 단위 = body 600(기준선 맞춤), 이름 = body 600, 설명 = body ink-2.
- * highlight 하나는 강조색 면(DS-01 — 장당 강조색 면 하나). 반환 { els, area } — area는 띠 아래 남은 본문 영역
+ * 숫자 띠: 본문 위에 숫자 카드를 한 줄로. 값 = title 크기 · 잉크(quiet면 옅게), 단위 = body(기준선 맞춤), 이름 = body label-weight, 설명 = body ink-2.
+ * highlight 하나는 강조색 면(DS-01 — 장마다 강조색은 주인공 한 곳). 반환 { els, area } — area는 띠 아래 남은 본문 영역
  */
 export function kpiStrip(ctx, s, a) {
   const { tokens } = ctx;
@@ -212,15 +170,10 @@ export function kpiStrip(ctx, s, a) {
   if (heroes > 1) ctx.issue('error', id, `강조 숫자 ${heroes}개 — 띠 안 강조색 면은 하나(DS-01)`, 'DS-01');
   const w = (a.w - gap * (n - 1)) / n;
   const inner = w - 2 * pad;
-  const vs = tokens.style('title');
-  const us = tokens.style('body', { weight: strong(ctx) });
-  const widthOf = (it) => lineWidth(tokens, 'title', String(it.value)) + valuePad(vs) + (it.unit ? unitGap(tokens) + lineWidth(tokens, 'body', it.unit, strong(ctx)) + Math.ceil(us.size * 0.2) : 0);
-  for (const it of items) if (widthOf(it) > inner + 0.5) ctx.issue('error', id, `숫자 「${it.value}${it.unit || ''}」가 칸 안쪽 폭 ${inner.toFixed(0)}pt를 넘습니다 — 짧게 쓰거나 칸 수를 줄입니다`, 'DS-12');
-  const parasOf = (it, hero) => {
-    const p = [{ text: it.label, role: 'body', weight: strong(ctx), color: hero ? 'on-accent' : 'ink' }];
-    if (it.desc) p.push({ text: it.desc, role: 'body', color: hero ? 'on-accent' : 'ink-2', gapBefore: 2 });
-    return p;
-  };
+  const role = valueTokens(tokens).role;
+  const vs = tokens.style(role);
+  for (const it of items) if (valueWidth(ctx, it, role) > inner + 0.5) ctx.issue('error', id, `숫자 「${it.value}${it.unit || ''}」가 칸 안쪽 폭 ${inner.toFixed(0)}pt를 넘습니다 — 짧게 쓰거나 칸 수를 줄입니다`, 'DS-12');
+  const parasOf = (it, hero) => labelParas(ctx, it, { hero });
   const stack = tokens.card().stack;
   const textH = Math.max(...items.map((it) => layoutText(tokens, { role: 'body', paras: parasOf(it, false), w: inner }).height));
   const h = 2 * pad + vs.lineSpacing + stack + textH;
@@ -230,16 +183,8 @@ export function kpiStrip(ctx, s, a) {
     const x = a.x + i * (w + gap);
     const cid = `${id}.${i + 1}`;
     els.push({ kind: 'rect', id: `${cid}.box`, x, y: a.y, w, h, fill: hero ? tokens.card().highlightFill : tokens.card().fill, radius: tokens.fm.radius.box });
-    const val = String(it.value);
-    const vw = lineWidth(tokens, 'title', val) + valuePad(vs);
     const vy = a.y + pad;
-    els.push(text(ctx, `${cid}.value`, 'title', { x: x + pad, y: vy, w: vw }, [val], { maxLines: 1, color: hero ? 'on-accent' : 'accent', nowrap: true }));
-    if (it.unit) {
-      const uw = lineWidth(tokens, 'body', it.unit, strong(ctx)) + Math.ceil(us.size * 0.2);
-      const baseY = vy + vs.lineSpacing * baselineRatio(vs.ps);
-      const uy = baseY - us.lineSpacing * baselineRatio(us.ps);
-      els.push(text(ctx, `${cid}.unit`, 'body', { x: x + pad + vw + unitGap(tokens), y: uy, w: uw }, [it.unit], { maxLines: 1, weight: strong(ctx), color: hero ? 'on-accent' : 'accent', nowrap: true }));
-    }
+    els.push(...valueUnit(ctx, cid, x + pad, vy, it, role, { hero }).els);
     const ty = vy + vs.lineSpacing + stack;
     els.push(text(ctx, `${cid}.text`, 'body', { x: x + pad, y: ty, w: inner, h: textH }, parasOf(it, hero), { valign: 'top' }));
   });
@@ -252,19 +197,19 @@ export function kpiStrip(ctx, s, a) {
 // ── 공통 부품: 옆 숫자(차트·표 오른쪽 4단) ──────────────────
 export const ASIDE_SCHEMA = {
   type: 'array', minItems: 1, maxItems: 3,
-  items: { type: 'object', required: ['value', 'label'], properties: { value: valueSchema, unit: { type: 'string' }, label: { type: 'string' }, desc: { type: 'string' } } },
+  items: { type: 'object', required: ['value', 'label'], properties: { value: valueSchema, unit: { type: 'string' }, label: { type: 'string' }, desc: { type: 'string' }, quiet: { type: 'boolean' } } },
 };
 
-/** 옆 숫자 카드를 위에서부터 쌓는다. 숫자는 title 크기 · 강조색. 반환 { els, bottom } */
+/** 옆 숫자 카드를 위에서부터 쌓는다. 숫자는 title 크기 · 잉크(DS-18 · DS-01). 반환 { els, bottom } */
 export function asideCards(ctx, s, box, maxBottom) {
   const C = ctx.tokens.card();
   const inner = box.w - 2 * C.pad;
-  const role = valueRole(ctx, s.aside, inner, `${s.id}.aside`, ['title']);
+  const role = valueRole(ctx, s.aside, inner, `${s.id}.aside`);
   const els = [];
   let y = box.y;
   s.aside.forEach((it, i) => {
     const h = cardNatural(ctx, it, inner, role, null);
-    els.push(...drawCard(ctx, `${s.id}.aside${i + 1}`, { x: box.x, y, w: box.w, h }, it, { role, valueColor: 'accent' }));
+    els.push(...drawCard(ctx, `${s.id}.aside${i + 1}`, { x: box.x, y, w: box.w, h }, it, { role }));
     y += h + C.gap;
   });
   const bottom = y - C.gap;
@@ -279,11 +224,11 @@ export const cards = {
   summary: '카드 2–4개: 같은 층위 항목을 나란히 — 큰 숫자(value·unit) · 이름 · 설명 · 상태. 주인공 카드 하나는 강조색 면',
   budget: [
     'items: 2–4개(AT-09) · columns: 2를 주면 4개를 2×2로',
-    'value: 짧은 숫자(「17」「0.06」「1,070」) + unit(「시」「%」「건」「만 원」) — number 크기, 넓으면 한 단계 작게(한 장 안 숫자는 같은 크기)',
-    'label: 1줄 · desc: 2줄 이내 · status: 1줄(tone: accent 기본 | muted)',
+    'value: 짧은 숫자(「17」「0.06」「1,250」) + unit(「시」「%」「건」「만 원」) — 카드 3개 이하 · 숫자 띠 없는 장은 cover 크기(숫자가 주인공), 그 밖은 title 크기(DS-18). quiet: true면 맥락 숫자로 옅게',
+    'label: 1줄 · desc: 2줄 이내 · status: 1줄(기본 잉크 · tone: accent는 주인공 카드만 | muted)',
     'highlight: 주인공 카드 번호(0부터) — 제목이 말하는 그 값. 강조색 면은 장당 하나(DS-01)',
     'icon: 선택, Lucide — 쓰면 모든 카드에, 카드마다 다르게(DV-13)',
-    'note: 선택 1–2문단(카드 아래) — 가능하면 points · takeaway로',
+    'note: 선택 1–2문단(카드 아래) — 조건 · 약속이면 points, 결론 · 요청 한 문장이면 takeaway',
   ],
   schema: {
     required: ['cards'],
@@ -309,13 +254,17 @@ export const cards = {
     const w = (a.w - C.gap * (cols - 1)) / cols;
     const inner = w - 2 * C.pad;
     const ic = groupIcons(ctx, items, `${s.id}.cards`);
-    const role = valueRole(ctx, items, inner, `${s.id}.cards`);
+    // 숫자가 주인공인 장(카드 hero-max-items개 이하 · 숫자 띠 없음)만 한 단계 크게 — 넓으면 기본 단계(DS-18)
+    const V = valueTokens(tokens);
+    const roles = n <= V.heroMax && !s.kpis && V.heroRole !== V.role ? [V.heroRole, V.role] : [V.role];
+    const role = valueRole(ctx, items, inner, `${s.id}.cards`, roles);
     const nat = Math.max(...items.map((it) => cardNatural(ctx, it, inner, role, ic)));
     const textH = Math.max(...items.map((it) => layoutText(tokens, { role: 'body', paras: cardParas(ctx, it, false), w: inner }).height));
     const noteH = noteHeight(ctx, s, ctx.grid.span(0, 8).w);
     const avail = s.note ? a.h - noteH - C.sectionGap : a.h;
-    // 메모가 없으면 카드 면이 남은 높이를 채운다(글은 숫자 바로 아래, 남는 높이는 카드 아래쪽)
-    const rowH = s.note ? nat : Math.max(nat, (avail - C.gap * (rows - 1)) / rows);
+    // 메모가 없으면 카드 면이 남은 높이 쪽으로 늘되 글 높이의 stretch-max배까지만(DS-46 — 속 빈 카드 대신 아래 빈칸이 DS-41로 드러난다)
+    const fill = (avail - C.gap * (rows - 1)) / rows;
+    const rowH = s.note ? nat : Math.max(nat, Math.min(fill, nat * C.stretchMax));
     const blockH = rowH * rows + C.gap * (rows - 1);
     if (blockH > avail + 0.5) ctx.issue('error', `${s.id}.cards`, `카드 높이 ${blockH.toFixed(0)}pt가 본문 영역 ${avail.toFixed(0)}pt를 넘습니다 — 설명을 줄이거나 points·takeaway를 뺍니다`, 'DS-12');
     const els = [];
@@ -335,12 +284,12 @@ export const cards = {
 export const compare = {
   name: 'compare',
   chrome: true,
-  summary: '비교: 같은 행 이름을 공유하는 2–3칸(지금과 바꾼 뒤, A안과 B안). 바꾼 쪽 칸은 옅은 강조 면 + 강조색 값, 칸 사이 화살표',
+  summary: '비교: 같은 행 이름을 공유하는 2–3칸(지금과 바꾼 뒤, A안과 B안). 강조 칸은 옅은 강조 면 + 강조색 이름(값은 잉크), 칸 사이 화살표',
   budget: [
     'rows: 행 이름 2–5개(1–2줄)',
     'columns: 2–3칸, 칸마다 label 1줄 + values(행 수와 같게, 값마다 1줄 — title 크기)',
     'highlight: true는 한 칸만(보통 마지막 칸)',
-    'note: 선택 1–2문단(아래) — 가능하면 takeaway로',
+    'note: 선택 1–2문단(아래) — 조건 · 약속이면 points, 결론 · 요청 한 문장이면 takeaway',
   ],
   schema: {
     required: ['compare'],
@@ -390,7 +339,7 @@ export const compare = {
       els.push(text(ctx, `${s.id}.col${ci + 1}.label`, 'body', { x: x + C.pad, y: a.y + C.pad, w: cw - 2 * C.pad }, [col.label], { maxLines: 1, weight: strong(ctx), color: hi ? 'accent' : 'ink-2' }));
       col.values.forEach((v, ri) => {
         const ry = a.y + headH + ri * rowH;
-        els.push(text(ctx, `${s.id}.col${ci + 1}.v${ri + 1}`, 'title', { x: x + C.pad, y: ry + (rowH - vs.lineSpacing) / 2, w: cw - 2 * C.pad }, [String(v)], { maxLines: 1, color: hi ? 'accent' : 'ink-2' }));
+        els.push(text(ctx, `${s.id}.col${ci + 1}.v${ri + 1}`, 'title', { x: x + C.pad, y: ry + (rowH - vs.lineSpacing) / 2, w: cw - 2 * C.pad }, [String(v)], { maxLines: 1, color: hi ? 'ink' : 'ink-2' })); // 강조색은 칸 이름 한 곳 — 값마다 칠하면 강조가 행 수만큼 는다(DS-01)
         if (ri > 0) sep(`${s.id}.col${ci + 1}.sep${ri}`, x + C.pad, x + cw - C.pad, ry);
       });
       if (ci < nC - 1) {
@@ -418,7 +367,7 @@ export const timeline = {
     'items: 3–7개 · date 8자 안팎(lead 크기) · label 1줄 · desc 2줄 이내',
     'highlight: 강조 날짜 번호(0부터)',
     'spans: 선택 1–3개 { from, to(포함), label } — 기간(예: 시범 운영 3개월)',
-    'note: 선택 1–2문단(아래) — 가능하면 points · takeaway로',
+    'note: 선택 1–2문단(아래) — 조건 · 약속이면 points, 결론 · 요청 한 문장이면 takeaway',
   ],
   schema: {
     required: ['timeline'],
@@ -448,7 +397,8 @@ export const timeline = {
     const dot = tokens.fm.diagram.dot;
     const bodyLS = tokens.style('body').lineSpacing;
     const parasOf = (it, hi) => {
-      const p = [{ text: it.label, role: 'body', weight: strong(ctx), color: hi ? 'accent' : 'ink' }];
+      // 강조 날짜는 날짜 글자 · 점 · 옅은 면으로 드러낸다 — 이름은 잉크(강조색은 한 곳, DS-01)
+      const p = [{ text: it.label, role: 'body', weight: valueTokens(tokens).labelWeight, color: 'ink' }];
       if (it.desc) p.push({ text: it.desc, role: 'body', color: 'ink-2', gapBefore: 4 });
       return p;
     };
@@ -476,7 +426,7 @@ export const timeline = {
     for (const sp of spans) {
       const y = top + sp.row * (spanH + 8);
       els.push(text(ctx, `${s.id}.span${spans.indexOf(sp) + 1}`, 'body', { x: sp.x1, y, w: sp.x2 - sp.x1, h: spanH }, [sp.label], {
-        maxLines: 1, weight: strong(ctx), color: 'accent', valign: 'middle', inset: [12, 12, 6, 6], shape: { fill: C.softFill, radius: tokens.fm.radius.node },
+        maxLines: 1, weight: strong(ctx), color: 'ink', valign: 'middle', inset: [12, 12, 6, 6], shape: { fill: C.softFill, radius: tokens.fm.radius.node },
       }));
     }
     const dateY = top + spansBlock;
@@ -506,7 +456,7 @@ export const merge = {
   budget: [
     'sources: 2–4개 { label 1줄, desc 2줄 이내 }',
     'target: { label 1–2줄(lead 크기), desc 3줄 이내 }',
-    'results: 1–4개 { value + unit(title 크기 · 강조색), label 1줄, desc 2줄 이내 }',
+    'results: 1–4개 { value + unit(title 크기 · 잉크, quiet 가능), label 1줄, desc 2줄 이내 }',
   ],
   schema: {
     required: ['merge'],
@@ -552,7 +502,7 @@ export const merge = {
       srcMids.push(y + srcH[i] / 2);
       y += srcH[i] + C.gap;
     });
-    // 결과 카드: 왼쪽 숫자(title · 강조색), 오른쪽 이름·설명
+    // 결과 카드: 왼쪽 숫자(title · 잉크 — 주인공은 가운데 강조색 면, DS-01), 오른쪽 이름·설명
     const rv = tokens.style('title');
     const valW = Math.max(0, ...m.results.filter((r) => r.value != null).map((r) => valueWidth(ctx, r, 'title')));
     const resTextW = resW - 2 * C.pad - (valW ? valW + 16 : 0);
@@ -570,8 +520,8 @@ export const merge = {
     const resMids = [];
     m.results.forEach((r, i) => {
       const id = `${s.id}.res${i + 1}`;
-      els.push({ kind: 'rect', id: `${id}.box`, x: xR, y: ry, w: resW, h: resH[i], fill: C.softFill, radius: tokens.fm.radius.box });
-      if (r.value != null) els.push(...valueBlock(ctx, id, xR + C.pad, ry + (resH[i] - rv.lineSpacing) / 2, r, 'title', 'accent').els);
+      els.push({ kind: 'rect', id: `${id}.box`, x: xR, y: ry, w: resW, h: resH[i], fill: C.softFill, radius: tokens.fm.radius.box, face: true });
+      if (r.value != null) els.push(...valueUnit(ctx, id, xR + C.pad, ry + (resH[i] - rv.lineSpacing) / 2, r, 'title').els);
       const th = layoutText(tokens, { role: 'body', paras: resParas(r), w: resTextW }).height;
       els.push(text(ctx, `${id}.text`, 'body', { x: xR + resW - C.pad - resTextW, y: ry + (resH[i] - th) / 2, w: resTextW }, resParas(r)));
       resMids.push(ry + resH[i] / 2);

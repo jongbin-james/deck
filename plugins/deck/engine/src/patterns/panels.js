@@ -2,15 +2,16 @@
 // 구성 요소: table · chart · list · text · cards(작은 카드) · flow · image · kpi · hierarchy · logos · gantt
 // 표 · 차트 · 위계는 원래 패턴 빌더를 칸 영역에 그대로 부른다(요소 id = `${장}.p${칸}.chart` — 차트 파트 이름이 겹치지 않게).
 // 간격 · 색 · 한도는 DESIGN.md 앞머리 panel · card · diagram · table · chart 토큰에서만 온다.
-import { text, icon, unitGap } from './common.js';
+import { text, icon } from './common.js';
 import { layoutText, lineWidth } from '../text.js';
-import { loadFont } from '../fonts.js';
+import { valueTokens, valueWidth, valueUnit, labelParas } from './value.js';
 import { chart as chartPattern, table as tablePattern } from './data.js';
 import { flow as flowPattern, stepIcons, maxNodes } from './diagrams.js';
 import { hierarchy as hierarchyPattern } from './structures.js';
 import { imageEl } from '../images.js';
 import { drawGantt, GANTT_SCHEMA } from './gantt.js';
 import { checkStepIcons } from '../icons.js';
+import { stretchRows } from '../tables.js';
 
 const strong = (ctx) => ctx.tokens.fm.weights.strong;
 const pick = (ctx, v) => (v && typeof v === 'object' ? v[ctx.tokens.mode] : v);
@@ -103,34 +104,6 @@ export function panelBoxes(p, a, { gap, maxRows = 2 }) {
   return { boxes, issues, rows: counts.length, layout };
 }
 
-// ── 숫자 + 단위(기준선 맞춤) ────────────────────────────────
-function baselineRatio(ps) {
-  const f = loadFont(ps);
-  return f.ascent / (f.ascent - f.descent);
-}
-const valuePad = (vs) => Math.ceil(vs.size * 0.06);
-function valueWidth(ctx, it, role, unitRole) {
-  const vs = ctx.tokens.style(role);
-  let w = lineWidth(ctx.tokens, role, String(it.value)) + valuePad(vs);
-  if (it.unit) w += unitGap(ctx.tokens) + lineWidth(ctx.tokens, unitRole, it.unit, strong(ctx)) + Math.ceil(ctx.tokens.style(unitRole).size * 0.2);
-  return w;
-}
-function valueUnit(ctx, id, x, y, it, role, unitRole, color) {
-  const { tokens } = ctx;
-  const vs = tokens.style(role);
-  const val = String(it.value);
-  const vw = lineWidth(tokens, role, val) + valuePad(vs);
-  const els = [text(ctx, `${id}.value`, role, { x, y, w: vw }, [val], { maxLines: 1, color, nowrap: true })];
-  if (it.unit) {
-    const us = tokens.style(unitRole, { weight: strong(ctx) });
-    const uw = lineWidth(tokens, unitRole, it.unit, strong(ctx)) + Math.ceil(us.size * 0.2);
-    const base = y + vs.lineSpacing * baselineRatio(vs.ps);
-    const uy = base - us.lineSpacing * baselineRatio(us.ps);
-    els.push(text(ctx, `${id}.unit`, unitRole, { x: x + vw + unitGap(tokens), y: uy, w: uw }, [it.unit], { maxLines: 1, weight: strong(ctx), color, nowrap: true }));
-  }
-  return { els, h: vs.lineSpacing };
-}
-
 // ── 구성 요소 ───────────────────────────────────────────────
 const C = {};
 
@@ -173,15 +146,15 @@ C.list = (ctx, sid, L, A) => {
     } else paras.push({ text: String(it.text ?? ''), role });
     const el = text(ctx, id, role, { x: tx, y, w: tw }, paras);
     els.push(el);
-    if (dated) els.push(text(ctx, `${id}.date`, role, { x: A.x, y, w: dateW - base }, [String(it.date ?? '')], { maxLines: 1, weight: strong(ctx), color: 'accent' }));
+    if (dated) els.push(text(ctx, `${id}.date`, role, { x: A.x, y, w: dateW - base }, [String(it.date ?? '')], { maxLines: 1, weight: strong(ctx), color: 'ink-2' }));
     else els.push({ kind: 'rect', id: `${id}.mark`, x: A.x, y: y + ls / 2 - m / 2, w: m, h: m, fill: tokens.fm.diagram.line });
     y += el.h + tokens.card().listGap;
   });
   return els;
 };
 
-/** 작은 카드(칸 안): 값 = title 크기 · 단위 = body 600 · 이름 = body 600 · 설명 = caption — 카드 면은 칸을 채우고 글은 위에서부터 */
-C.cards = (ctx, sid, K, A, faces) => {
+/** 작은 카드(칸 안): 값 = title 크기 · 잉크(quiet면 옅게) · 단위 = body · 이름 = body label-weight · 설명 = caption — 카드 면은 칸을 채우고 글은 위에서부터 */
+C.cards = (ctx, sid, K, A) => {
   const { tokens } = ctx;
   const CT = tokens.card();
   const items = K.items;
@@ -197,17 +170,14 @@ C.cards = (ctx, sid, K, A, faces) => {
   const { used } = checkStepIcons(items);
   for (const msg of checkStepIcons(items).problems) ctx.issue('error', `${sid}.cards`, `${msg}(DV-13)`, 'DV-13');
   const ic = used ? tokens.icon() : null;
-  for (const it of items) if (it.value != null && valueWidth(ctx, it, 'title', 'body') > inner + 0.5) ctx.issue('error', `${sid}.cards`, `숫자 「${it.value}${it.unit || ''}」가 카드 안쪽 폭 ${inner.toFixed(0)}pt를 넘습니다 — 짧게 쓰거나 카드를 세로로 쌓습니다(columns: 1)`, 'DS-12');
-  const parasOf = (it, hero) => {
-    const p = [{ text: it.label, role: 'body', weight: strong(ctx), color: hero ? 'on-accent' : 'ink' }];
-    if (it.desc) p.push({ text: it.desc, role: 'caption', color: hero ? 'on-accent' : 'ink-2', gapBefore: 2 });
-    return p;
-  };
-  const vs = tokens.style('title');
+  const vrole = valueTokens(tokens).role;
+  for (const it of items) if (it.value != null && valueWidth(ctx, it, vrole) > inner + 0.5) ctx.issue('error', `${sid}.cards`, `숫자 「${it.value}${it.unit || ''}」가 카드 안쪽 폭 ${inner.toFixed(0)}pt를 넘습니다 — 짧게 쓰거나 카드를 세로로 쌓습니다(columns: 1)`, 'DS-12');
+  const parasOf = (it, hero) => labelParas(ctx, it, { hero, descRole: 'caption' });
+  const vs = tokens.style(vrole);
   const nat = Math.max(...items.map((it) => 2 * CT.pad + (ic ? ic.size + ic.gap : 0) + (it.value != null ? vs.lineSpacing + CT.stack : 0) + layoutText(tokens, { role: 'body', paras: parasOf(it, false), w: inner }).height));
-  const rowH = Math.max(nat, (A.h - g * (rows - 1)) / rows);
+  // 글 높이의 stretch-max배까지(DS-46). A.rowH = 다른 카드 칸에 맞춘 높이(evenHeights)
+  const rowH = Math.max(nat, Math.min((A.h - g * (rows - 1)) / rows, A.rowH ?? nat * CT.stretchMax));
   const els = [];
-  if (K.highlight != null) faces.n += 1;
   items.forEach((it, i) => {
     const hero = K.highlight === i;
     const r = Math.floor(i / cols);
@@ -215,7 +185,7 @@ C.cards = (ctx, sid, K, A, faces) => {
     const x = A.x + c * (w + g);
     const y0 = A.y + r * (rowH + g);
     const id = `${sid}.card${i + 1}`;
-    els.push({ kind: 'rect', id: `${id}.box`, x, y: y0, w, h: rowH, fill: hero ? CT.highlightFill : CT.fill, radius: tokens.fm.radius.box });
+    els.push({ kind: 'rect', id: `${id}.box`, x, y: y0, w, h: rowH, fill: hero ? CT.highlightFill : CT.fill, radius: tokens.fm.radius.box, face: true, nat });
     let y = y0 + CT.pad;
     if (ic && it.icon) {
       const ie = icon(ctx, `${id}.icon`, it.icon, x + CT.pad, y, { color: hero ? 'on-accent' : undefined });
@@ -223,7 +193,7 @@ C.cards = (ctx, sid, K, A, faces) => {
       y += ic.size + ic.gap;
     }
     if (it.value != null) {
-      const vu = valueUnit(ctx, id, x + CT.pad, y, it, 'title', 'body', hero ? 'on-accent' : 'accent');
+      const vu = valueUnit(ctx, id, x + CT.pad, y, it, vrole, { hero });
       els.push(...vu.els);
       y += vu.h + CT.stack;
     }
@@ -233,38 +203,37 @@ C.cards = (ctx, sid, K, A, faces) => {
   return els;
 };
 
-/** 큰 숫자 하나(칸을 채우는 면): 값 = number 크기(넘치면 title), 단위 = title(값이 title이면 body) */
-C.kpi = (ctx, sid, k, A, faces) => {
+/**
+ * 큰 숫자 하나(칸 면): 값 = title 크기(DS-18 — 칸이 넓어도 키우지 않는다), 단위 = body. 주인공이면 강조색 면.
+ * 면 높이는 글 높이의 stretch-max배까지 — 옆에 놓인 칸의 내용이 더 길면 칸 배치가 그 아래 끝까지 늘린다(grow, DS-46)
+ */
+C.kpi = (ctx, sid, k, A) => {
   const { tokens } = ctx;
   const CT = tokens.card();
   const inner = A.w - 2 * CT.pad;
-  const paras = [{ text: k.label, role: 'body', weight: strong(ctx), color: k.highlight ? 'on-accent' : 'ink' }];
-  if (k.desc) paras.push({ text: k.desc, role: 'body', color: k.highlight ? 'on-accent' : 'ink-2', gapBefore: 2 });
-  const textH = layoutText(tokens, { role: 'body', paras, w: inner }).height;
-  // number 크기는 폭과 높이가 모두 들어갈 때만 — 아니면 title 크기
-  const fits = (role, ur) => valueWidth(ctx, k, role, ur) <= inner + 0.5;
-  const tall = (role) => 2 * CT.pad + tokens.style(role).lineSpacing + CT.stack + textH <= A.h + 0.5;
-  const [role, unitRole] = fits('number', 'title') && tall('number') ? ['number', 'title'] : ['title', 'body'];
-  if (!fits(role, unitRole)) ctx.issue('error', `${sid}.kpi`, `숫자 「${k.value}${k.unit || ''}」가 칸 안쪽 폭 ${inner.toFixed(0)}pt를 넘습니다`, 'DS-12');
+  const paras = labelParas(ctx, k, { hero: !!k.highlight });
+  const role = valueTokens(tokens).role;
+  if (valueWidth(ctx, k, role) > inner + 0.5) ctx.issue('error', `${sid}.kpi`, `숫자 「${k.value}${k.unit || ''}」가 칸 안쪽 폭 ${inner.toFixed(0)}pt를 넘습니다`, 'DS-12');
   const hero = !!k.highlight;
-  if (hero) faces.n += 1;
-  const els = [{ kind: 'rect', id: `${sid}.kpi.box`, x: A.x, y: A.y, w: A.w, h: A.h, fill: hero ? CT.highlightFill : CT.fill, radius: tokens.fm.radius.box }];
+  const textH = layoutText(tokens, { role: 'body', paras, w: inner }).height;
+  const nat = 2 * CT.pad + tokens.style(role).lineSpacing + CT.stack + textH;
+  const box = { kind: 'rect', id: `${sid}.kpi.box`, x: A.x, y: A.y, w: A.w, h: Math.min(A.h, Math.max(nat, nat * CT.stretchMax)), fill: hero ? CT.highlightFill : CT.fill, radius: tokens.fm.radius.box, face: true, grow: A.y + A.h };
+  const els = [box];
   let y = A.y + CT.pad;
-  const vu = valueUnit(ctx, `${sid}.kpi`, A.x + CT.pad, y, k, role, unitRole, hero ? 'on-accent' : 'accent');
+  const vu = valueUnit(ctx, `${sid}.kpi`, A.x + CT.pad, y, k, role, { hero });
   els.push(...vu.els);
   y += vu.h + CT.stack;
-  els.push(text(ctx, `${sid}.kpi.text`, 'body', { x: A.x + CT.pad, y, w: inner, h: A.y + A.h - CT.pad - y }, paras, { valign: 'top' }));
+  els.push(text(ctx, `${sid}.kpi.text`, 'body', { x: A.x + CT.pad, y, w: inner }, paras, { valign: 'top' }));
   return els;
 };
 
 /** 흐름(칸 안): 노드 폭이 node-min보다 좁으면 세로 흐름. 흐름은 칸 위끝에서 시작한다 — 옆 칸 구성 요소와 시작선이 같게(DS-44 · 엔진 목록 #46) */
-C.flow = (ctx, sid, f, A, faces) => {
+C.flow = (ctx, sid, f, A) => {
   const { tokens, grid } = ctx;
   const PP = P(ctx);
   const n = f.steps.length;
   maxNodes(ctx, { id: sid }, n, `${sid}.flow`);
   const ic = stepIcons(ctx, f.steps, `${sid}.flow`);
-  if (f.highlight != null) faces.n += 1;
   const pad = tokens.diagram().nodePad;
   const inset = [pad, pad, pad, pad + (ic ? ic.size + ic.gap : 0)];
   const base = tokens.fm.spacing.base;
@@ -289,7 +258,7 @@ C.flow = (ctx, sid, f, A, faces) => {
   };
   if (dir === 'row') {
     const w = rowW;
-    const h = Math.max(...f.steps.map((st, i) => text(ctx, `${sid}.probe${i}`, 'body', { x: 0, y: 0, w }, parasOf(st, false), { inset }).h));
+    const h = Math.max(A.nodeH || 0, ...f.steps.map((st, i) => text(ctx, `${sid}.probe${i}`, 'body', { x: 0, y: 0, w }, parasOf(st, false), { inset }).h));
     const top = A.y;
     for (let i = 0; i < n; i++) {
       const x = A.x + i * (w + PP['flow-gap']);
@@ -299,7 +268,9 @@ C.flow = (ctx, sid, f, A, faces) => {
     return els;
   }
   const gap = PP['flow-gap-v'];
-  const hs = f.steps.map((st, i) => text(ctx, `${sid}.probe${i}`, 'body', { x: 0, y: 0, w: A.w }, parasOf(st, false), { inset }).h);
+  let hs = f.steps.map((st, i) => text(ctx, `${sid}.probe${i}`, 'body', { x: 0, y: 0, w: A.w }, parasOf(st, false), { inset }).h);
+  const even = Math.max(A.nodeH || 0, ...hs); // 노드 높이를 같게(DS-47) — 칸에 안 들어가면 글 높이대로
+  if (even * n + gap * (n - 1) <= A.h + 0.5) hs = hs.map(() => even);
   let y = A.y;
   for (let i = 0; i < n; i++) {
     node(i, { x: A.x, y, w: A.w, h: hs[i] });
@@ -347,7 +318,7 @@ C.logos = (ctx, sid, L, A) => {
   return els;
 };
 
-C.gantt = (ctx, sid, gt, A, faces) => drawGantt(ctx, sid, gt, A, faces);
+C.gantt = (ctx, sid, gt, A) => drawGantt(ctx, sid, gt, A);
 
 // ── 칸 틀: 강조 면 · 제목(+ 아이콘) · 아래 선 · 설명 글 ─────────
 function titleHeight(ctx, cell, w, ic) {
@@ -366,6 +337,76 @@ function extent(el) {
     return { r: el.x + el.w, b: el.valign === 'bottom' ? el.y + el.h : el.y + used };
   }
   return { r: el.x + el.w, b: el.y + el.h };
+}
+
+/** 요소들의 아래 끝 */
+const lowest = (part) => Math.max(0, ...part.map((el) => extent(el).b));
+
+/**
+ * 같은 디자인의 요소는 한 장 안에서 높이를 맞춘다(DS-47 — 2026-12-10 사용자 결정). 가장 높은 것에 맞추고, 자리가 모자라면 같은 줄끼리만.
+ *   카드 · 흐름 노드: 장 안의 모든 칸(카드 줄 수 · 숫자 · 아이콘 구성 / 흐름 방향이 같은 것끼리)
+ *   표: 같은 줄끼리 아래 끝을 맞춘다 — 본문 행에 고르게 나누되 panel.table-stretch-max배까지(행 수가 크게 다르면 그대로)
+ *   차트 · 그림 · 로고는 칸을 채우므로 설명 글 자리(capRoom)만 같으면 맞는다
+ */
+function evenHeights(ctx, placed, sameBand) {
+  const again = (c, extra) => {
+    const n = ctx.issues.length;
+    c.part = C[c.kind](ctx, c.cid, c.cell[c.kind], { ...c.A, ...extra });
+    ctx.issues.length = n; // 같은 문제를 두 번 알리지 않는다
+  };
+  // 맞출 높이 = 가장 높은 것(늘린 높이). 자리가 모자란 칸이 있으면 그 자리까지 낮추되, 가장 긴 글(need)이 안 들어가면 같은 줄끼리만
+  const even = (list, height, room, key, need = height) => {
+    if (list.length < 2) return;
+    const top = Math.min(Math.max(...list.map(height)), ...list.map(room));
+    if (top >= Math.max(...list.map(need)) - 0.5) {
+      for (const c of list) if (Math.abs(top - height(c)) > 0.5) again(c, { [key]: top });
+      return;
+    }
+    const rows = new Map();
+    for (const c of list) {
+      const k = [...rows.keys()].find((o) => sameBand(o.i, c.i)) || c;
+      rows.set(k, [...(rows.get(k) || []), c]);
+    }
+    for (const row of rows.values()) {
+      const most = Math.max(...row.map(height));
+      for (const c of row) if (most - height(c) > 0.5) again(c, { [key]: Math.min(most, room(c)) });
+    }
+  };
+  const groups = (list, sig) => [...list.reduce((m, c) => m.set(sig(c), [...(m.get(sig(c)) || []), c]), new Map()).values()];
+  // 카드
+  const faces = (c) => c.part.filter((el) => el.face);
+  const lines = (c) => new Set(faces(c).map((el) => Math.round(el.y))).size;
+  const gap = ctx.tokens.card().gap;
+  const items = (c) => c.cell.cards.items;
+  for (const g of groups(placed.filter((c) => c.kind === 'cards' && faces(c).length), (c) => `${lines(c)}|${items(c).some((it) => it.value != null)}|${items(c).some((it) => it.icon)}`)) {
+    even(g, (c) => faces(c)[0].h, (c) => (c.A.h - gap * (lines(c) - 1)) / lines(c), 'rowH', (c) => faces(c)[0].nat);
+  }
+  // 같은 줄에 나란한 카드 한 줄 · 큰 숫자 칸은 구성(숫자 · 아이콘)이 달라도 끝을 맞춘다
+  const single = placed.filter((c) => (c.kind === 'cards' || c.kind === 'kpi') && faces(c).length && lines(c) === 1);
+  for (const c of single) {
+    if (c.kind !== 'cards') continue; // 큰 숫자 칸은 뒤에서 옆 칸 아래 끝까지 늘어난다
+    const most = Math.max(...single.filter((o) => sameBand(o.i, c.i)).map((o) => faces(o)[0].h));
+    if (most - faces(c)[0].h > 0.5) again(c, { rowH: Math.min(most, c.A.h) });
+  }
+  // 흐름 노드
+  const nodes = (c) => c.part.filter((el) => el.kind === 'text' && el.shape);
+  const isRow = (c) => new Set(nodes(c).map((el) => Math.round(el.y))).size === 1;
+  for (const g of groups(placed.filter((c) => c.kind === 'flow' && nodes(c).length > 1), (c) => `${isRow(c)}|${c.cell.flow.steps.some((x) => x.icon)}`)) {
+    const n = (c) => nodes(c).length;
+    even(g, (c) => Math.max(...nodes(c).map((el) => el.h)), (c) => (isRow(c) ? c.A.h : (c.A.h - P(ctx)['flow-gap-v'] * (n(c) - 1)) / n(c)), 'nodeH');
+  }
+  // 표
+  const tbl = (c) => c.part.find((el) => el.kind === 'table');
+  const tables = placed.filter((c) => c.kind === 'table' && tbl(c));
+  for (const c of tables) {
+    const t = tbl(c);
+    const most = Math.max(...tables.filter((o) => sameBand(o.i, c.i)).map((o) => tbl(o).y + tbl(o).args.baseHeight));
+    const extra = most - (t.y + t.args.baseHeight);
+    if (extra > 0.5 && (t.args.baseHeight + extra) / t.args.baseHeight <= P(ctx)['table-stretch-max'] && most <= c.A.bottom + 0.5) {
+      stretchRows(t.args, extra);
+      t.h = t.args.height;
+    }
+  }
 }
 
 const cellSchema = (props) => ({
@@ -397,9 +438,9 @@ export const panels = {
     'cells: 2–4개(조밀 6) · 2행 이하 · 칸 폭 150pt 이상(한 줄 기둥 5칸까지)',
     'layout: 「3」 한 줄 3칸 · 「2+3」 위 2 아래 3 · 「L」 첫 칸이 왼쪽 두 줄 높이 · 「R」 마지막 칸이 오른쪽 두 줄 높이. 기본 2→「2」 3→「3」 4→「2+2」 5→「5」 6→「3+3」',
     'cell.span: 같은 줄 안 폭 비율(기본 1, 예: [2, 1]) · heights: [위, 아래] 높이 비율 · split: [왼, 오] L·R 폭 비율',
-    'cell.title: 1–2줄(body 600, 아래 선) · icon: 쓰면 모든 칸에(DV-13) · caption: 칸 아래 한두 줄 설명(caption)',
+    'cell.title: 1–2줄(body 600, 아래 선) · icon: 쓰면 모든 칸에(DV-13) · caption: 내용 바로 아래 한두 줄 설명(caption — 같은 줄끼리 시작선이 맞음)',
     'highlight: true — 강조 칸 하나(옅은 강조 면 + 강조색 선)',
-    '구성 요소는 칸마다 하나: table · chart(장당 차트 3개 이하, 조밀) · list(items: 글 | {label, desc} | {date, text}) · text(1–3문단) · cards(작은 카드 1–4) · flow(steps, direction: row|column) · image(src, fit: cover|contain) · kpi(value · unit · label · desc) · hierarchy · logos(items: {src | name}) · gantt',
+    '구성 요소는 칸마다 하나: table · chart(장당 차트 3개 이하, 조밀) · list(items: 글 | {label, desc} | {date, text}) · text(1–3문단) · cards(작은 카드 1–4, 값마다 quiet 가능) · flow(steps, direction: row|column) · image(src, fit: cover|contain) · kpi(value · unit · label · desc · quiet) · hierarchy · logos(items: {src | name}) · gantt',
     '칸 안 표 열 수 ≤ 칸 폭 ÷ 64pt · 숫자는 [^F-xx] 또는 chart.series[].fact · table.facts로 출처',
   ],
   schema: {
@@ -429,7 +470,7 @@ export const panels = {
                 properties: {
                   items: {
                     type: 'array', minItems: 1, maxItems: 4,
-                    items: { type: 'object', required: ['label'], additionalProperties: false, properties: { value: valueSchema, unit: { type: 'string' }, label: { type: 'string' }, desc: { type: 'string' }, icon: { type: 'string' } } },
+                    items: { type: 'object', required: ['label'], additionalProperties: false, properties: { value: valueSchema, unit: { type: 'string' }, label: { type: 'string' }, desc: { type: 'string' }, icon: { type: 'string' }, quiet: { type: 'boolean' } } },
                   },
                   highlight: { type: 'integer', minimum: 0 },
                   columns: { enum: [1, 2, 3, 4] },
@@ -445,7 +486,7 @@ export const panels = {
               },
               kpi: {
                 type: 'object', required: ['value', 'label'], additionalProperties: false,
-                properties: { value: valueSchema, unit: { type: 'string' }, label: { type: 'string' }, desc: { type: 'string' }, highlight: { type: 'boolean' } },
+                properties: { value: valueSchema, unit: { type: 'string' }, label: { type: 'string' }, desc: { type: 'string' }, highlight: { type: 'boolean' }, quiet: { type: 'boolean' } },
               },
               logos: {
                 type: 'object', required: ['items'], additionalProperties: false,
@@ -503,8 +544,18 @@ export const panels = {
     lay.boxes.forEach((b, i) => rowMax.set(rowKey(b), Math.max(rowMax.get(rowKey(b)) || 0, th[i])));
     const base = tokens.fm.spacing.base;
     const ruleColor = PP['title-rule'];
-    const faces = { n: s.kpis?.some((k) => k.highlight) ? 1 : 0 };
-    const used = new Map(); // 줄(y)마다 내용 아래 끝 — 칸 빈칸 검사(DS-41)
+    const sameBand = (i, j) => rowKey(lay.boxes[i]) === rowKey(lay.boxes[j]) && Math.round(lay.boxes[i].h) === Math.round(lay.boxes[j].h);
+    const overlaps = (p1, q) => p1.y < q.y + q.h - 1 && q.y < p1.y + p1.h - 1;
+    // 칸 설명 글 자리: 같은 줄에서 가장 긴 설명만큼. 설명이 없는 칸도 같은 종류의 이웃에 설명이 있으면 비워 둔다 — 차트 · 표 높이가 같게
+    const capGap = (tokens.fm.image?.['caption-gap'] ?? base) + base;
+    const capLay = cells.map((c, i) => (c.caption ? layoutText(tokens, { role: 'caption', paras: [c.caption], w: lay.boxes[i].w }) : null));
+    const capRoom = (i) => {
+      const row = cells.map((_, j) => j).filter((j) => sameBand(i, j));
+      const kind = kindsOf(cells[i])[0];
+      if (!row.some((j) => cells[j].caption && (j === i || kindsOf(cells[j])[0] === kind))) return 0;
+      return Math.max(...row.map((j) => capLay[j]?.height || 0)) + capGap;
+    };
+    const placed = []; // 칸마다 { i, cell, cid, box, kind, A, head, part }
     cells.forEach((cell, i) => {
       const box = lay.boxes[i];
       const cid = `${s.id}.p${i + 1}`;
@@ -515,64 +566,102 @@ export const panels = {
         return;
       }
       const kind = kinds[0];
-      if (cell.highlight) {
-        const hp = gap / 2;
-        // decor: 빈칸 검사(DS-41)에서 뺀다 — 면이 칸 끝까지 닿아도 내용이 짧으면 빈칸이다
-        els.push({ kind: 'rect', id: `${cid}.bg`, x: box.x - hp, y: box.y - hp, w: box.w + 2 * hp, h: box.h + 2 * hp, fill: PP['highlight-fill'], radius: tokens.fm.radius.box, decor: true });
-      }
+      const head = [];
       let y = box.y;
       const tH = rowMax.get(rowKey(box)) || 0;
       if (tH) {
+        y += tH + base;
+        // 제목 없는 칸은 선도 긋지 않는다(선만 남으면 빠뜨린 것처럼 보인다) — 시작선은 이웃 칸과 같게 둔다
         if (cell.title) {
           let tx = box.x;
           if (ic && cell.icon) {
-            const ie = icon(ctx, `${cid}.icon`, cell.icon, box.x, y, { color: cell.highlight ? 'accent' : undefined });
-            if (ie) els.push(ie);
+            const ie = icon(ctx, `${cid}.icon`, cell.icon, box.x, box.y, { color: cell.highlight ? 'accent' : undefined });
+            if (ie) head.push(ie);
             tx += ic.size + ic.gap;
           }
-          els.push(text(ctx, `${cid}.title`, 'body', { x: tx, y, w: box.x + box.w - tx }, [cell.title], { maxLines: 2, weight: strong(ctx), color: 'ink' }));
+          head.push(text(ctx, `${cid}.title`, 'body', { x: tx, y: box.y, w: box.x + box.w - tx }, [cell.title], { maxLines: 2, weight: strong(ctx), color: 'ink' }));
+          if (ruleColor && ruleColor !== 'none') head.push({ kind: 'line', id: `${cid}.rule`, x1: box.x, y1: y, x2: box.x + box.w, y2: y, color: cell.highlight ? 'accent' : ruleColor, width: tokens.fm.stroke.rule });
         }
-        y += tH + base;
-        if (ruleColor && ruleColor !== 'none') els.push({ kind: 'line', id: `${cid}.rule`, x1: box.x, y1: y, x2: box.x + box.w, y2: y, color: cell.highlight ? 'accent' : ruleColor, width: tokens.fm.stroke.rule });
         y += PP['title-gap'];
       }
-      let bottom = box.y + box.h;
-      if (cell.caption) {
-        const cap = layoutText(tokens, { role: 'caption', paras: [cell.caption], w: box.w });
-        const cy = bottom - cap.height;
-        els.push(text(ctx, `${cid}.caption`, 'caption', { x: box.x, y: cy, w: box.w, h: cap.height }, [cell.caption]));
-        bottom = cy - (tokens.fm.image?.['caption-gap'] ?? base) - base;
-      }
+      const bottom = box.y + box.h - capRoom(i);
       const A = { x: box.x, y, w: box.w, h: bottom - y, bottom };
       if (A.h < tokens.style('body').lineSpacing) {
         ctx.issue('error', cid, `칸 ${i + 1}의 구성 요소 자리가 ${A.h.toFixed(0)}pt뿐입니다 — 칸 높이(heights)를 늘리거나 제목 · 설명을 줄입니다`, 'DS-40');
+        els.push(...head);
         return;
       }
       const before = ctx.issues.length;
-      const part = C[kind](ctx, cid, cell[kind], A, faces);
-      els.push(...part);
+      const part = C[kind](ctx, cid, cell[kind], A);
       const own = ctx.issues.slice(before).some((x) => x.level === 'error');
-      let r = 0;
-      let b = 0;
-      for (const el of part) {
-        const e = extent(el);
-        r = Math.max(r, e.r);
-        b = Math.max(b, e.b);
-      }
-      const k = rowKey(box);
-      const lowest = cell.caption ? box.y + box.h : b;
-      used.set(k, { bottom: Math.max(used.get(k)?.bottom || 0, lowest), box });
       if (!own) {
+        const b = lowest(part);
+        const r = Math.max(0, ...part.map((el) => extent(el).r));
         if (b > A.bottom + 1) ctx.issue('error', cid, `칸 ${i + 1}(${kind})의 내용이 칸 아래로 ${(b - A.bottom).toFixed(0)}pt 넘칩니다 — 항목을 줄이거나 칸 높이(heights) · 폭(span)을 늘립니다`, 'DS-40');
         if (r > A.x + A.w + 1) ctx.issue('error', cid, `칸 ${i + 1}(${kind})의 내용이 칸 오른쪽으로 ${(r - A.x - A.w).toFixed(0)}pt 넘칩니다`, 'DS-40');
       }
+      placed.push({ i, cell, cid, box, kind, A, head, part });
     });
-    // 줄의 모든 칸 아래가 크게 비면 주의(panel.empty-ratio · empty-min) — 칸 높이(heights)를 줄이거나 내용을 채운다
-    for (const { bottom, box } of used.values()) {
-      const gapBelow = box.y + box.h - bottom;
-      if (gapBelow > box.h * PP['empty-ratio'] && gapBelow > PP['empty-min']) ctx.issue('warn', id, `칸 줄 아래가 ${gapBelow.toFixed(0)}pt 비었습니다(칸 높이 ${box.h.toFixed(0)}pt) — heights로 그 줄을 줄이거나, 항목 · 설명을 채우거나, takeaway · points를 둡니다`, 'DS-41');
+    evenHeights(ctx, placed, sameBand);
+    // 칸 숫자 면: 옆에 놓인 칸들의 내용 아래 끝까지 늘린다(DS-46) — 설명 글은 빼고 재서 면과 차트 · 표의 끝이 맞게
+    const lows = new Map(placed.map((c) => [c, lowest(c.part)]));
+    const stacks = new Map(); // 같은 긴 칸 옆에 위아래로 쌓인 큰 숫자 칸 — 높이를 같게(DS-47)
+    for (const c of placed) {
+      const face = c.part.find((el) => el.grow != null);
+      if (!face) continue;
+      const beside = placed.filter((o) => o !== c && overlaps(o.box, c.box));
+      const nat = face.h;
+      face.h = Math.min(face.grow, Math.max(face.y + face.h, ...beside.map((o) => lows.get(o)))) - face.y;
+      const tall = beside.find((o) => o.box.h > c.box.h + 1);
+      if (tall) stacks.set(tall, [...(stacks.get(tall) || []), { face, nat, room: face.grow - face.y }]);
+      delete face.grow;
     }
-    if (faces.n > 1) ctx.issue('warn', id, `강조색 면이 ${faces.n}곳(숫자 띠 · 카드 · 흐름 · 큰 숫자 강조) — 장당 하나를 권합니다(DS-01)`, 'DS-01');
+    for (const list of stacks.values()) {
+      const h = Math.min(Math.max(...list.map((x) => x.face.h)), ...list.map((x) => x.room));
+      if (list.length > 1 && list.every((x) => h >= x.nat - 0.5)) for (const x of list) x.face.h = h;
+    }
+    // 설명 글: 내용 바로 아래. 같은 줄의 같은 종류끼리, 그리고 차이가 panel.caption-snap 안이면 다른 종류와도 시작선을 맞춘다
+    const capY = new Map(placed.filter((c) => c.cell.caption).map((c) => [c, lowest(c.part) + capGap]));
+    const own = new Map(capY);
+    for (const c of capY.keys()) {
+      const row = [...capY.keys()].filter((o) => sameBand(o.i, c.i));
+      const peers = row.filter((o) => o.kind === c.kind);
+      capY.set(c, Math.max(...peers.map((o) => own.get(o))));
+    }
+    const snap = PP['caption-snap'];
+    for (const c of capY.keys()) {
+      const top = Math.max(...[...capY.keys()].filter((o) => sameBand(o.i, c.i)).map((o) => capY.get(o)));
+      if (top - capY.get(c) <= snap) capY.set(c, top);
+    }
+    const ends = new Map(placed.map((c) => [c, capY.has(c) ? capY.get(c) + capLay[c.i].height : lowest(c.part)]));
+    for (const c of placed) {
+      const { box, cid, cell } = c;
+      if (cell.highlight) {
+        const hp = gap / 2;
+        const low = Math.min(box.y + box.h, Math.max(...placed.filter((o) => overlaps(o.box, box)).map((o) => ends.get(o))));
+        // decor: 빈칸 검사(DS-41)에서 뺀다 — 면이 칸 끝까지 닿아도 내용이 짧으면 빈칸이다. 면은 그 줄 내용 아래 끝까지만
+        els.push({ kind: 'rect', id: `${cid}.bg`, x: box.x - hp, y: box.y - hp, w: box.w + 2 * hp, h: low - box.y + 2 * hp, fill: PP['highlight-fill'], radius: tokens.fm.radius.box, decor: true });
+      }
+      els.push(...c.head, ...c.part);
+      if (cell.caption) els.push(text(ctx, `${cid}.caption`, 'caption', { x: box.x, y: capY.get(c), w: box.w, h: capLay[c.i].height }, [cell.caption]));
+    }
+    // 옆 칸은 길게 찼는데 이 칸만 일찍 끝나 크게 비면 주의(같은 기준) — 설명 글이 칸 바닥에 있을 때는 보이지 않던 빈 곳
+    for (const c of placed) {
+      const near = Math.min(c.box.y + c.box.h, Math.max(...placed.filter((o) => overlaps(o.box, c.box)).map((o) => ends.get(o))));
+      const blank = near - ends.get(c);
+      const limit = Math.max(c.box.h * PP['empty-ratio'], PP['empty-cell-min']);
+      if (blank > limit) ctx.issue('warn', c.cid, `칸 ${c.i + 1}(${c.kind}) 아래가 옆 칸보다 ${blank.toFixed(0)}pt 일찍 끝나 비었습니다(기준 ${limit.toFixed(0)}pt) — 행 · 항목 · 숫자 카드를 더해 채우거나, 배치를 바꿔 길이를 맞춥니다(짧은 표 + 긴 차트는 위아래 layout: 1+1, 또는 span)`, 'DS-41');
+    }
+    // 줄의 모든 칸 아래가 크게 비면 주의(panel.empty-ratio · empty-min) — 칸 높이(heights)를 줄이거나 내용을 채운다
+    const rowsUsed = new Map();
+    for (const c of placed) {
+      const k = rowKey(c.box);
+      rowsUsed.set(k, { bottom: Math.max(rowsUsed.get(k)?.bottom || 0, ends.get(c)), box: c.box });
+    }
+    for (const { bottom, box } of rowsUsed.values()) {
+      const gapBelow = box.y + box.h - bottom;
+      if (gapBelow > box.h * PP['empty-ratio'] && gapBelow > PP['empty-min']) ctx.issue('warn', id, `칸 줄 아래가 ${gapBelow.toFixed(0)}pt 비었습니다(칸 높이 ${box.h.toFixed(0)}pt) — heights로 그 줄을 줄이거나, 칸 구성 요소를 정보가 더 많은 것(차트 · 표 · 카드 · 숫자 띠)으로 바꿉니다. 핵심 문장 띠는 결론 · 요청 · 조건이 있을 때만`, 'DS-41');
+    }
     return els;
   },
 };

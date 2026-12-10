@@ -4,7 +4,7 @@
 // 아이콘은 선택(DV-13 — 쓰면 그 묶음 모두에). 배치 계산: 위계는 d3-hierarchy tree(DOM 없음, 버전 고정), 나머지는 격자 계산.
 // 그리는 일은 render.js. 색 · 두께 · 여백은 DESIGN.md 앞머리 diagram · stroke · radius · grid · spacing 토큰에서만.
 import { hierarchy as d3Hierarchy, tree as d3Tree } from 'd3-hierarchy';
-import { text, icon } from './common.js';
+import { text, icon, NOTE_BUDGET } from './common.js';
 import { stepIcons, maxNodes, noteRight } from './diagrams.js';
 import { lineWidth } from '../text.js';
 
@@ -61,7 +61,7 @@ export const hierarchy = {
   name: 'hierarchy',
   chrome: true,
   summary: '위계(조직도 · 분해 트리): 맨 위 하나에서 아래로 갈라진다. 강조 노드 하나(+ 오른쪽 메모 선택)',
-  budget: ['노드 7개 이하(맨 위 포함, DV-10) · 3단까지', 'children: 2–6개 · 그 아래 children: 1–4개', 'label: 10자 안팎 · desc: 2줄 이내', 'highlight: 강조할 노드의 label', 'icon: 선택 — 쓰면 모든 노드에, 노드마다 다르게(DV-13)', 'note: 1–3문단(오른쪽)'],
+  budget: ['노드 7개 이하(맨 위 포함, DV-10) · 3단까지', 'children: 2–6개 · 그 아래 children: 1–4개', 'label: 10자 안팎 · desc: 2줄 이내', 'highlight: 강조할 노드의 label', 'icon: 선택 — 쓰면 모든 노드에, 노드마다 다르게(DV-13)', `${NOTE_BUDGET}(오른쪽)`],
   schema: {
     required: ['hierarchy'],
     properties: {
@@ -149,7 +149,7 @@ export const hub = {
   name: 'hub',
   chrome: true,
   summary: '허브: 가운데 하나를 둘레 항목이 둘러싼다(플랫폼 · 생태계 · 이해관계자). 강조는 가운데(기본) 또는 둘레 하나',
-  budget: ['items: 3–6개(가운데 포함 노드 7개 이하, DV-10)', 'center · label: 10자 안팎 · desc: 2줄 이내', 'highlight: 비우면 가운데, 번호(0부터)면 그 둘레 항목', 'icon: 선택, 둘레 항목에 — 쓰면 모두에, 항목마다 다르게(DV-13)', 'note: 1–3문단(오른쪽)'],
+  budget: ['items: 3–6개(가운데 포함 노드 7개 이하, DV-10)', 'center · label: 10자 안팎 · desc: 2줄 이내', 'highlight: 비우면 가운데, 번호(0부터)면 그 둘레 항목', 'icon: 선택, 둘레 항목에 — 쓰면 모두에, 항목마다 다르게(DV-13)', `${NOTE_BUDGET}(오른쪽)`],
   schema: {
     required: ['hub'],
     properties: {

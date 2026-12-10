@@ -15,7 +15,7 @@
 | quote | fact면 quote·locator 중 하나 | 원문 그대로 |
 | locator | | 「12쪽 표 3」 「Exhibit 2」 |
 | type | ○ | `fact`(출처가 말함) · `derived`(받은 원자료 전수 집계, RS-11) · `estimate`(가정이 든 계산 · 전망 · 계획) · `internal`(회사 내부 자료, 외부 검증 불가) |
-| calc | estimate · derived면 | 식과 가정: 「(1.80/1.20)^(1/6)-1 = 7.0%」 · derived는 범위 · 필터 · 식: 「B2B 출고상세 14,033행 출고수량(E열) 합」 |
+| calc | estimate · derived면 | 식과 가정: 「(1.80/1.20)^(1/6)-1 = 7.0%」 · derived는 범위 · 필터 · 식: 「주문 내역 2,400행 주문 금액(E열) 합」 |
 | confidence | ○ | `high`(1차 · 원문 확인) · `medium`(2차 또는 일부 확인) · `low`(요약만 · 오래됨) |
 | qid | ○ | `Q3` |
 | note | | 충돌 · 정의 차이 · 주의 |

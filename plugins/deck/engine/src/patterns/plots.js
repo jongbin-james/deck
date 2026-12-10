@@ -151,7 +151,8 @@ function progress(ctx, s, box, id) {
   }
   if (n > 6) ctx.issue('warn', id, `진척 막대 ${n}개 > 6 — 묶거나 막대 차트로(DV-06)`, 'DV-06');
   const all = [...act, ...(tgt || [])];
-  const max = ch.max ?? niceScale(all).max;
+  // 목표가 있으면 막대 끝 = 가장 큰 값(목표 눈금 뒤 빈 바탕이 「끝 = 목표」로 읽히지 않게) · 목표 없으면 둥근 눈금
+  const max = ch.max ?? (tgt ? Math.max(...all) : niceScale(all).max);
   if (all.some((v) => v > max)) {
     ctx.issue('error', id, `max ${max}보다 큰 값이 있습니다`, 'DV-14');
     return els;
@@ -198,6 +199,8 @@ function progress(ctx, s, box, id) {
       if (inside && fitsOut && !hits(outsideX)) [lx, inside] = [outsideX, false];
       else if (!inside && tx + clear + vw <= x0 + W) lx = tx + clear;
       else if (!inside && fitsIn) [lx, inside] = [insideX, true];
+      // 막대 안인데 바깥 자리도 없으면(막대가 끝까지) 눈금 왼쪽으로 비킨다
+      else if (inside && tx - clear - vw >= x0 + pad / 2) lx = tx - clear - vw;
     }
     if (!fitsIn && !fitsOut) ctx.issue('warn', `${id}.value${i + 1}`, '실적 값 라벨 자리가 좁습니다 — 이름을 줄이거나 max를 키우세요', 'DV-03');
     els.push(label(ctx, `${id}.value${i + 1}`, 'body', lx, cy, vw, vt, { color: inside && isHi ? 'on-accent' : 'ink', weight: isHi ? strong : undefined, nowrap: true }));
@@ -537,7 +540,8 @@ export function drawPlot(ctx, s, box) {
   const id = `${s.id}.chart`;
   const fn = DRAW[s.chart.type];
   if (!fn) throw new Error(`도형 차트가 아닙니다: ${s.chart.type}`);
-  return fn(ctx, s, box, id);
+  // dv: 데이터 표시 — 강조는 요소가 아니라 차트 단위로 센다(build.js emphasisBudget · charts.js chartAccent, DS-01)
+  return fn(ctx, s, box, id).map((e) => ({ ...e, dv: true }));
 }
 
 /** 도형 차트가 쓰는 이름(글리프 검사용) */
