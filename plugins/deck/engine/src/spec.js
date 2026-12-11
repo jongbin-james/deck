@@ -38,7 +38,7 @@ export function deckSchema() {
           author: { type: 'string' },
           language: { type: 'string' },
           density: { enum: ['standard', 'dense'] },
-          size: { enum: ['16x9', '4x3', 'a4'] }, // 슬라이드 크기(DESIGN.md sizes) — 브리프 size를 따른다 // dense = 조밀 읽기형(DESIGN.md §4.2) — read 모드에서만
+          size: { enum: ['16x9', '4x3', 'a4'] }, // 슬라이드 크기(design/base.yaml sizes) — 브리프 size를 따른다 // dense = 조밀 읽기형(DESIGN.md §4.2) — read 모드에서만
           citations: { enum: ['footer', 'chapter', 'none'] }, // chapter = 「챕터-순번」 위첨자 + 출처 표 · footer = 장 아래 출처 줄 · none = 화면에 표기 안 함(사실 연결은 그대로 검사)
           logo: { type: 'string' }, // 표지 · 맺음 장 로고(DS-37) — 브리프 brand.logo 경로
           'logo-dark': { type: 'string' }, // 어두운 맺음 · 간지 장용 밝은 로고(선택)
@@ -80,11 +80,59 @@ function korean(err, spec) {
   }
 }
 
+/**
+ * 따옴표 없는 쉼표로 잘린 글 — `{ desc: 6월에는 4,100만 원 }`을 YAML은 「6월에는 4」와 빈 칸 「100만 원」으로 읽고 알리지 않는다.
+ * 흐름 표기 안에서만 본다: 중괄호 속 「이름: 값」이 아닌 조각 · 대괄호 속 천 단위 쉼표. 줄 표기에서 일부러 비운 칸(`반품 시간:`)은 건드리지 않는다.
+ * → 문장[]
+ */
+export function commaSplits(text) {
+  const out = [];
+  let id = '';
+  let open = []; // 열린 괄호마다 { c: 괄호, prev: 앞 조각, buf: 지금 조각 }
+  const end = (f) => {
+    const now = f.buf.trim();
+    if (f.prev && now) {
+      const cut = f.c === '{' ? !/:(\s|$)/.test(now) : /\d$/.test(f.prev) && /^\d{3}\s?[가-힣%]/.test(now) && !/^\s/.test(f.buf);
+      if (cut) {
+        const before = f.prev.replace(/^[\w-]+:\s*/, '');
+        out.push(`${id ? `${id}: ` : ''}쉼표에서 글이 잘립니다 — 「${before}${/^\s/.test(f.buf) ? ', ' : ','}${now}」처럼 쉼표가 든 글은 큰따옴표로 감싸세요`);
+      }
+    }
+    f.prev = now || f.prev;
+    f.buf = '';
+  };
+  for (const line of text.split('\n')) {
+    id = line.match(/^\s*-\s*(?:\{\s*)?id:\s*["']?([\w-]+)/)?.[1] || id;
+    for (let i = 0; i < line.length; i++) {
+      const c = line[i];
+      const f = open.at(-1);
+      const fresh = f ? /(?:^|:)\s*$/.test(f.buf) : /(?:^|:\s|-\s)\s*$/.test(line.slice(0, i)); // 값이 시작하는 자리
+      if ((c === '"' || c === "'") && fresh) {
+        const m = /^"(?:[^"\\]|\\.)*"|^'(?:[^']|'')*'/.exec(line.slice(i));
+        if (!m) break; // 여러 줄 따옴표 — 이 줄은 여기까지
+        if (f) f.buf += m[0];
+        i += m[0].length - 1;
+      } else if (c === '#' && (i === 0 || /\s/.test(line[i - 1]))) break;
+      else if ((c === '{' || c === '[') && fresh) open.push({ c, prev: '', buf: '' });
+      else if (f && c === ',') end(f);
+      else if (f && c === (f.c === '{' ? '}' : ']')) {
+        end(f);
+        open.pop();
+        if (open.length) open.at(-1).buf += '…'; // 안쪽 묶음은 값 하나로 친다
+      } else if (f) f.buf += c;
+    }
+    const f = open.at(-1);
+    if (f) f.buf += ' ';
+  }
+  return out;
+}
+
 /** deck.yaml → { spec, errors[] } */
 export function loadSpec(file) {
-  const spec = yaml.load(fs.readFileSync(file, 'utf8'));
+  const text = fs.readFileSync(file, 'utf8');
+  const spec = yaml.load(text);
   const validate = getValidator();
-  const errors = [];
+  const errors = commaSplits(text);
   if (!validate(spec)) {
     for (const e of validate.errors) {
       const msg = korean(e, spec);

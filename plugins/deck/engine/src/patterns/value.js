@@ -1,4 +1,4 @@
-// 꺼낸 숫자(카드 · 숫자 띠 · 옆 숫자 · 칸 안 숫자 · 합류 결과) 공통 부품 — 크기 · 굵기 · 색은 DESIGN.md card 토큰(value-*)에서만.
+// 꺼낸 숫자(카드 · 숫자 띠 · 옆 숫자 · 칸 안 숫자 · 합류 결과) 공통 부품 — 크기 · 굵기 · 색은 디자인 값(design/base.yaml) card의 value-*에서만.
 // DS-18: 값은 title 단계(숫자가 주인공인 cards 장만 hero 단계), number(48·56pt)는 본문에 쓰지 않는다.
 // DS-01: 주인공이 아닌 값은 잉크(value-color), 맥락 숫자(quiet)는 옅게 — 강조색은 주인공 면 한 곳.
 import { text, unitGap } from './common.js';

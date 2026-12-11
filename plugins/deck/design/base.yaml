@@ -1,0 +1,235 @@
+# 디자인 값의 정본 — 엔진(engine/src/tokens.js)이 직접 읽는다. 코드에 색 · 크기 · 좌표를 적지 않고 모두 여기서 가져간다.
+# 규칙(왜 · 언제)은 DESIGN.md, 기계로 검사하는 목록은 `deck lint --rules`. 글과 어긋나면 이 파일이 이긴다.
+# 회사 디자인으로 바꾸려면 프로젝트 맨 위에 `deck-design.yaml`을 두고 바꿀 칸만 적는다 — 나머지는 여기 값을 쓴다.
+version: v3
+canvas:             # 16:9 기본. 다른 크기는 아래 sizes가 덮어쓴다
+  width: 960        # pt = 13.333in (PowerPoint 16:9). 1920px 기준 1pt = 2px
+  height: 540
+colors:
+  bg: "F5F5F7"             # 모든 장의 바탕 — 연회색(v3). 흰 면이 바탕과의 차이로 묶인다
+  surface: "FFFFFF"        # 카드·도식 노드·요점 상자·진척 막대 바탕의 기본 면 — 흰색
+  ink: "1D1D1F"            # 제목·카드 이름·표 숫자·문장 속 강조
+  ink-body: "52525B"       # 본문 문단 — 제목보다 한 단계 옅게(Tailwind zinc-600)
+  ink-2: "6E6E73"          # 보조 글 · 부제 · 설명
+  ink-3: "86868B"          # 한 단계 더 물러나는 글 · 선 · 비활성 요소
+  line: "D2D2D7"
+  line-soft: "E5E5EA"
+  chart-context: "C7C7CC"  # 차트 맥락 계열
+  chart-context-2: "AEAEB2"
+  accent: "1D1D1F"         # 덱마다 deck.yaml의 accent로 바꾼다. 기본은 무채색 강조
+  on-accent: "FFFFFF"
+  dark-bg: "000000"        # 어두운 면(간지·진술 장 선택) — 진짜 검정
+  dark-ink: "F5F5F7"
+  dark-ink-2: "A1A1A6"
+fonts:
+  text: pretendard         # 본문 — 고정
+  display: pretendard      # 제목(number·cover·title) — 덱별 교체 가능(§3.4)
+  families:
+    pretendard:
+      label: Pretendard
+      license: OFL-1.1
+      weights:             # Office는 굵기마다 패밀리 이름이 따로다(4스타일 모델)
+        300: { ooxml: "Pretendard Light", ps: "Pretendard-Light" }   # 출처 위첨자 전용(cite.weight)
+        400: { ooxml: "Pretendard", ps: "Pretendard-Regular" }
+        500: { ooxml: "Pretendard Medium", ps: "Pretendard-Medium" }
+        600: { ooxml: "Pretendard SemiBold", ps: "Pretendard-SemiBold" }
+type:                      # size는 pt. present = 발표형, read = 읽기형. leading = 행간 배수, tracking = em
+  number:  { font: display, weight: 600, leading: 1.0,  color: ink,   tracking: -0.02, size: { present: 56, read: 48 } }
+  cover:   { font: display, weight: 600, leading: 1.2,  color: ink,   tracking: 0,     size: { present: 36, read: 30 } }
+  title:   { font: display, weight: 600, leading: 1.25, color: ink,   tracking: 0,     size: { present: 28, read: 24 } }
+  lead:    { font: text,    weight: 400, leading: 1.4,  color: ink-2, tracking: 0,     size: { present: 18, read: 15 } }   # 틀 장 보조 문장 · cover 크기 숫자의 단위 · 날짜. 본문 장 부제는 body 크기 + ink-2
+  body:    { font: text,    weight: 400, leading: 1.6,  color: ink-body, tracking: 0,  size: { present: 14, read: 12 } }
+  caption: { font: text,    weight: 400, leading: 1.4,  color: ink-2, tracking: 0,     size: { present: 12, read: 10 } }
+  source:  { font: text,    weight: 400, leading: 1.4,  color: ink-2, tracking: 0,     size: { present: 10, read: 9 } }
+weights:
+  allowed: [300, 400, 500, 600]   # 300은 출처 위첨자 전용(cite.weight) — 본문 · 제목 역할에 쓰지 않는다
+  strong: 600              # 본문 안 강조 — 600 + emphasis.strong-ink(본문보다 짙게). 문장 속 색 강조는 쓰지 않음 — 색은 주인공 한 곳에(DS-01)
+  label: 500               # 표 머리·축 라벨
+spacing:
+  base: 4                  # pt (= 8px)
+  scale: [4, 8, 12, 16, 24, 32, 48, 64]
+grid:
+  columns: 12
+  margin-x: 48             # pt (96px)
+  column: 50
+  gutter: 24               # 12×50 + 11×24 = 864 = 960 − 2×48. 카드 사이(card.gap)와 같다
+  label-gap: 8             # 머리: 섹션 라벨 아래 → 제목 위. 라벨은 제목에 붙는다(위치 = title-y − label-gap − 라벨 줄 높이)
+  title-y: 56              # 제목 시작선 — 모든 본문 장 동일
+  title-cols: 12           # 제목 폭(864pt) — 1줄 권장(CP-01), 최대 2줄
+  lead-gap: 4              # 제목 아래 → 부제. 머리(라벨·제목·부제) 안은 붙이고 본문과는 뗀다
+  text-gap: 4              # DS-35 — 글끼리 최소 간격(pt). 같은 줄에 나란한 글 상자 사이가 이보다 좁으면 check 실패
+  content-top: { present: 180, read: 168 }   # 본문 시작선 — 모든 본문 장 동일. 「2줄 제목 + 1줄 부제」 · 「1줄 제목 + 2줄 부제」 머리를 담는다
+  content-bottom: 484
+  footer-y: 500            # 꼬리: 출처(왼쪽)·쪽번호(오른쪽)
+  footer-h: 20
+radius:
+  box: 8                   # pt (16px) — 카드·요점 상자·핵심 문장 띠
+  node: 4                  # pt (8px) — 도식 노드
+stroke:
+  hairline: 0.5            # pt (1px) — 표 행 사이
+  rule: 1                  # pt (2px) — 표 머리 아래 · 차트 기준선 · 도식 선
+  data: 2                  # pt (4px) — 선 차트
+chart:
+  context: chart-context
+  context-2: chart-context-2
+  highlight: accent
+  baseline: ink-2
+  gridline: none
+  max-categories: 12
+  max-series: 4
+  line-min-points: 7       # DV-15 — 계열 하나인 선은 점 7개부터(6개 이하 추이는 막대)
+  doughnut-max-slices: 3   # DV-15 — 도넛은 조각 2–3개
+  max-per-slide: 1         # DV-01 — 한 장 차트 수(조밀 모드는 작은 차트 여러 개 허용)
+  label-room: 6            # DS-35 — 막대 끝 값 라벨 자리(pt). 축 최댓값을 라벨 폭 · 높이 + 이만큼 띄워 정한다. 누적 조각은 라벨 줄 높이 + 이만큼보다 얇으면 라벨을 숨긴다
+  cluster-gap: 20          # DS-35 — 묶음 막대(계열 2개 이상 · 값 라벨)의 계열 막대 사이 간격(막대 폭의 %) — 최솟값
+  label-gap: 8             # DS-35 — 묶음 막대 이웃 값 라벨 사이 최소 간격(pt). 라벨이 막대보다 넓으면 엔진이 계열 막대 사이를 이만큼 벌린다
+plot:                      # §5 도형 차트(DV-14) — PowerPoint에 차트 유형이 없어 네이티브 도형으로 그리는 차트
+  fill: chart-context      # 맥락 면: 깔때기 띠 · 진척 막대 · 트리맵 칸 · 생키 노드 · 기울기 선
+  highlight: accent        # 강조 하나(DV-02) — 위 글자는 on-accent
+  track: surface           # 진척 막대 바탕 · 깔때기 띠 사이 이음 · 벤 원 면
+  link: line-soft          # 생키 흐름 띠
+  link-highlight: { color: accent, mix: 0.4 }   # 강조 노드에 닿는 흐름 = 강조색 40% + 바탕 — 맥락 흐름(line-soft)보다 진하고 강조 노드보다 옅게
+  target: ink              # 진척 목표 눈금(굵기 stroke.data)
+  gap: 2                   # pt — 트리맵 칸 사이(바탕색)
+  band: { present: 28, read: 24 }   # pt — 진척 막대 두께 · 깔때기 띠 최대 두께는 두 배
+  node: 12                 # pt — 생키 노드 폭
+  label-pad: 8             # pt — 트리맵 칸 · 막대 안 라벨 여백
+diagram:
+  max-nodes: 7
+  node-fill: surface
+  highlight-fill: accent
+  line: ink-3              # 연결선(화살표·순환 호·위계와 허브의 잇는 선)과 강조 아닌 점 — 글자 아닌 요소라 ink-3
+  axis: line               # 기준선(매트릭스 축 · 타임라인 축)
+  dot: { base: 10, highlight: 14 }   # pt — 타임라인·순환의 점 지름
+  node-pad: { present: 16, read: 12 }   # pt — 노드 안 여백(flow · hierarchy · hub · steps · swot)
+emphasis:                  # DS-01 — 강조는 두 단계: 강조색(진한 면·숫자)과 그 옅은 면
+  soft-mix: 0.1            # accent-soft = 강조색 10% + 흰색(surface). deck.accentSoft로 Tailwind 50–100 단계를 직접 줄 수 있다
+  strong-ink: ink          # 문장 속 **강조** 글 색 — 굵기 600과 함께, 본문(ink-body)보다 한 단계 짙게(DS-16). 글 색을 따로 정한 곳에서는 그 색
+  title-strong: accent     # 제목 안 핵심 구절 **…** 색(AT-05 — 제목당 한 구절). 어두운 틀 장은 dark-ink
+  section-label: accent    # 머리의 섹션 라벨 색(caption 크기 · weights.label) — 강조색 글자(DS-01)
+card:                      # §4.1 카드 · 요점 상자 · 옆 숫자 · 핵심 문장 띠 · 비교 칸
+  fill: surface            # 기본 카드 면(흰색 — 연회색 바탕 위)
+  highlight-fill: accent   # 주인공 카드(장당 하나) — 글자는 on-accent
+  soft-fill: accent-soft   # 핵심 문장 띠 · 강조 행 · 비교의 바꾼 쪽 칸
+  pad: { present: 24, read: 20 }   # pt — 카드 안 여백(≈ 카드 사이)
+  gap: 24                  # pt — 카드 사이(= 격자 간격)
+  stack: 8                 # pt — 카드 안 요소 사이(숫자 → 이름 → 설명)
+  list-gap: 12             # pt — 쌓인 문단 · 목록 사이
+  section-gap: 32          # pt — 주인공 ↔ 요점 상자 ↔ 핵심 문장 띠
+  max-items: 4             # 카드 수 상한(조밀 모드 6)
+  unit-gap: 4              # DS-35 — 큰 숫자 끝 → 단위 시작(pt). 숫자 상자 측정 여유(값 크기의 6%)에 더한다 — 카드 · 숫자 띠 · 칸 숫자 공통
+  stretch-max: 1.25        # DS-46 — 카드 면은 글 높이의 이 배수까지만 늘린다(남는 높이는 아래 빈칸 → DS-41이 알림). 칸 숫자는 같은 줄 다른 칸 아래 끝까지
+  hollow-ratio: 0.5        # DS-46 — 면(카드 · 칸 숫자 · 결과 카드) 높이 중 글이 차지하는 비율이 이보다 낮으면 빌드 주의
+  hollow-min: 96           # pt — 이보다 낮은 면은 속 빈 면 검사에서 뺀다
+  value-role: title        # DS-18 — 꺼낸 숫자(카드 · 숫자 띠 · 옆 숫자 · 칸 안 숫자 · 합류 결과)의 크기. number(48·56pt)는 본문에 쓰지 않는다
+  hero-value-role: cover   # 숫자가 주인공인 장만(cards 패턴 · 카드 hero-max-items개 이하 · 숫자 띠 없음) 한 단계 크게 — 넓으면 value-role
+  hero-max-items: 3
+  unit-role: { cover: lead, title: body }   # 값 크기 → 단위 크기(기준선 맞춤)
+  unit-weight: 500         # 단위 굵기 — 값(600)보다 한 단계 가볍게
+  label-weight: 500        # 카드 · 숫자 띠 · 요점 상자 · 칸 숫자의 이름. 설명은 400 · ink-2
+  caption-color: ink-2     # 숫자 아래 이름만 있을 때(설명 없음) — 이름이 숫자를 읽는 캡션이라 옅고 얇게(DS-01 · FB-09)
+  caption-weight: 400
+  value-color: ink         # DS-01 — 주인공이 아닌 값. 주인공은 강조색 면(highlight-fill) 위 on-accent
+  quiet-color: ink-2       # quiet: true — 맥락 숫자(교체 전 · 비교 기준 · 참고 값). 크기는 그대로, 색 · 굵기만 낮춘다
+  quiet-weight: 500
+cite:                      # DS-35 — 출처 위첨자(「2-3」). 어느 글 뒤에 오든 같은 모양: 얇게 · 옅게 · 본문과 띄워서(FB-02 · L-02)
+  weight: 300              # 앞 글이 굵어도(이름 · 강조) 위첨자는 늘 이 굵기
+  color: ink-3             # 밝은 면(바탕 · 흰 카드 · 옅은 강조 면) 위 위첨자 색
+  on-dark-transparency: 40 # % — 강조색 · 어두운 면 위(앞 글이 on-accent · dark-ink)에서는 앞 글 색을 이만큼 투명하게
+  gap: 2                   # pt — 앞 글 끝 → 위첨자 시작. 앞 글 마지막 글자 뒤 자간으로 넣는다(줄은 갈리지 않음)
+kpi:                       # §4.2 숫자 띠(kpis) — 본문 위 한 줄 숫자 카드. 값은 title 크기 · 잉크(주인공 하나만 강조색 면, DS-01), 단위 · 이름은 body(글자 크기 단계를 늘리지 않음)
+  max-items: 4             # 조밀 모드 6
+  pad: { present: 16, read: 12 }   # pt — 카드 안 여백
+  gap: 16                  # pt — 카드 사이
+  below: 24                # pt — 띠 아래 → 주인공
+icon:                      # §8 · DV-13 — 아이콘은 Lucide만. 네이티브 선 도형으로 그린다
+  set: lucide              # 이름은 lucide.dev의 kebab 이름(`bin/deck icons 검색어`)
+  size: { present: 24, read: 20 }        # pt — 한 변. 노드 라벨 위에 놓는다
+  stroke: { present: 1.5, read: 1.25 }   # pt — 덱 전체 한 굵기. 라벨(본문 600) 획 굵기에 맞춤(원본 비율 2/24보다 조금 가늚)
+  gap: 8                   # pt — 아이콘 아래 → 라벨
+  color: ink               # 강조 면 위에서는 on-accent
+panel:                     # §4.2 칸 배치(panels) — 본문을 칸 2–6개(2행 이하)로 나눈다. 칸 = 제목(선택) + 구성 요소 하나
+  max-cells: 4             # 조밀 6
+  max-rows: 2
+  gap: 24                  # pt — 칸 사이(가로 · 세로). 조밀 16
+  min-width: 150           # pt — 칸 최소 폭(한 줄 기둥 5칸 = 160pt까지, 한 줄 6칸은 안 됨)
+  title-gap: 8             # pt — 칸 제목 아래 선 → 구성 요소
+  title-rule: line         # 칸 제목 아래 선 색(굵기 stroke.rule) — 강조 칸은 강조색. none이면 선 없음
+  highlight-fill: accent-soft   # 강조 칸 면(장당 하나) — 칸 바깥으로 gap의 절반만큼 넓혀 칸끼리 줄이 맞는다
+  table-stretch-max: 1.5   # DS-47 — 같은 줄 표끼리 아래 끝을 맞출 때 짧은 표를 이 배수까지만 늘린다(행 수가 크게 다르면 그대로)
+  caption-snap: 40         # pt — 같은 줄 설명 글끼리 시작선 차이가 이 안이면 아래쪽에 맞춘다(넘으면 저마다 제 내용 바로 아래)
+  table-col-min: 64        # pt — 칸 안 표의 열 최소 폭(열 수 상한 = 칸 폭 ÷ 이 값, table.max-cols 이하)
+  card-min: 96             # pt — 칸 안 작은 카드 최소 폭(좁으면 세로로 쌓는다)
+  card-max: 4              # 칸 안 작은 카드 수 상한
+  node-min: 88             # pt — 칸 안 흐름 노드 최소 폭(좁으면 세로 흐름)
+  flow-gap: 24             # pt — 칸 안 가로 흐름 노드 사이(화살표 자리)
+  flow-gap-v: 16           # pt — 칸 안 세로 흐름 노드 사이
+  list-marker: 4           # pt — 목록 머리 점 한 변(색 diagram.line)
+  logo-gap: 8              # pt — 로고 칸 사이
+  logo-pad: 8              # pt — 로고 칸 안 여백
+  empty-ratio: 0.4         # 칸 빈칸 주의(DS-41) — 줄의 모든 칸 아래, 또는 옆 칸보다 일찍 끝난 칸 하나의 아래가 칸 높이의 이 비율과
+  empty-min: 48            # pt — 이 크기를 함께 넘게 비면 주의(줄 전체)
+  empty-cell-min: 96       # pt — 칸 하나만 일찍 끝났을 때의 크기 기준(글 칸의 자연스러운 여백은 알리지 않는다)
+logo:                      # 표지 · 맺음 장 로고(DS-37) — deck.logo(밝은 면) · deck.logo-dark(어두운 면)
+  height: { present: 28, read: 24 }   # pt — 로고 높이(비율 유지, contain)
+  max-width: 120           # pt — 가로로 긴 로고의 최대 폭
+  min-contrast: 1.5        # 로고 보이는 픽셀 평균 밝기 ↔ 바탕 밝기 비가 이보다 낮으면 「바탕에 묻힘」 빌드 주의(접근성 대비 기준이 아니다 — DS-02)
+image:                     # §8 그림 — 원본 비율을 지킨다(contain = 다 보이게 · cover = 채우고 잘라 냄)
+  min-dpi: 110             # 놓인 크기에서 이보다 낮으면 빌드 주의(DS-50)
+  edge-gap: 24             # pt — 칸 안에 다 보이게(contain) 놓은 그림이 옆 칸 끝선 · 칸 폭보다 이만큼 넘게, 그리고
+  edge-ratio: 0.08         #   그림 높이 · 칸 폭의 이 비율 넘게 짧으면 빌드 주의(DS-50 — 끝선 어긋남)
+  caption-gap: 4           # pt — 그림 아래 → 설명 글
+gantt:                     # §5 간트(gantt) — 일정 막대. 막대는 맥락 색, 강조 막대 · 이정표 하나만 강조색
+  max-rows: 10             # 조밀 14
+  bar: chart-context
+  highlight: accent
+  grid: line-soft          # 눈금 세로선(굵기 stroke.hairline)
+  bar-h: { present: 12, read: 10 }   # pt — 막대 두께
+  milestone: 10            # pt — 이정표 마름모 한 변
+  label-cols: 3            # 왼쪽 이름 칸 격자 단 수
+  label-max: 0.35          # 이름 칸 폭 상한 — 자리 폭에 대한 비율(좁은 칸에서 막대 자리를 남김)
+  bar-min: 2               # pt — 막대 최소 폭(하루짜리도 보이게)
+table:
+  head-rule: ink
+  row-rule: line-soft
+  cell-pad: { present: 8, read: 6 }   # 셀 위아래 여백(pt)
+  col-gap: 16              # 열 사이 — 표는 격자 간격(24)보다 촘촘하게. 숫자 열 바로 뒤 글자 열이면 두 배(DV-22)
+  max-rows: 8
+  max-cols: 6
+  cell-role: body          # 셀 글자 역할(조밀 모드는 caption)
+  cell-leading: null       # 셀 행간 배수 — null이면 그 역할의 행간
+  sources:                 # 출처 표(뒷장 출처, deck.citations: chapter) — 참고용이라 촘촘하게. 행 한도(max-rows) 없이 장을 나눈다
+    cell-role: source
+    head-role: source
+    cell-pad: 2            # pt — 셀 위아래
+    cell-leading: 1.25
+    top-gap: 16            # pt — 제목 아래 → 표 머리(출처 장은 부제가 없어 본문 시작선을 기다리지 않는다, DS-30 예외)
+density:                   # §4.2 조밀 읽기형 — deck.density: dense(read 모드에서만)일 때 위 값을 덮어쓴다
+  # 덮어쓸 수 있는 묶음: grid · card · diagram · table · chart · kpi · panel · image · gantt
+  # 색 · 서체 · 글자 크기(type) · 굵기는 못 바꾼다 — DS-10(장당 크기 4단계) · DS-11은 두 모드가 같다
+  dense:
+    grid:    { content-top: { read: 152 }, content-bottom: 492 }   # 본문 340pt(기본 316)
+    card:    { pad: { read: 12 }, gap: 16, stack: 4, list-gap: 8, section-gap: 16, max-items: 6 }
+    diagram: { max-nodes: 9, node-pad: { read: 8 } }
+    table:   { cell-role: caption, cell-pad: { read: 3 }, cell-leading: 1.3, max-rows: 12, max-cols: 8 }
+    chart:   { max-per-slide: 3 }
+    kpi:     { max-items: 6, pad: { read: 8 }, gap: 12, below: 16 }
+    panel:   { max-cells: 6, gap: 16 }
+    gantt:   { max-rows: 14 }
+sizes:                     # 슬라이드 크기 — deck.size(브리프 size). 16x9가 위의 기본값이고, 나머지는 위 값을 덮어쓴다
+  # 덮어쓸 수 있는 묶음: canvas · grid · card · diagram · table · chart · kpi · panel · image · gantt (색 · 서체 · 글자 크기는 못 바꾼다)
+  # layout: pptxgenjs 내장 크기 이름. 없으면 canvas(pt) ÷ 72로 크기를 정의한다
+  # dense: 이 크기에서 조밀 모드일 때 density.dense 뒤에 한 번 더 덮어쓴다(세로 기준선이 크기마다 달라서)
+  16x9:
+    layout: LAYOUT_WIDE      # 13.333 × 7.5in
+  4x3:
+    layout: LAYOUT_4x3       # 10 × 7.5in — 높이는 16:9와 같고 폭만 좁다
+    canvas: { width: 720, height: 540 }
+    grid:   { margin-x: 36, column: 32 }             # 12×32 + 11×24 = 648 = 720 − 2×36. 간격(24)은 카드 사이와 같게 둔다
+    panel:  { min-width: 120 }                       # 좁은 폭에서 한 줄 4칸(4×120 + 3×24 = 552)까지
+  a4:                        # A4 가로 297 × 210mm = 841.9 × 595.3pt — 출력 · 제출용
+    canvas: { width: 842, height: 595 }
+    grid:   { margin-x: 49, column: 40, content-bottom: 539, footer-y: 555 }   # 12×40 + 11×24 = 744 = 842 − 2×49 · 세로는 16:9보다 55pt 길다
+    panel:  { min-width: 128 }                       # 한 줄 5칸(기본 129.6 · 조밀 136pt)까지 — 16:9와 같은 칸 수를 허용
+    dense:
+      grid: { content-bottom: 547 }

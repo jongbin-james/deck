@@ -15,6 +15,7 @@ import { loadSpec } from './spec.js';
 import { loadFacts } from './facts.js';
 import { midWordBreaks } from './measure.js';
 import { lineWidth } from './text.js';
+import { missingFonts } from './fonts.js';
 import { pathDescrs } from './post/index.js';
 import { waterfallSeries, isShapeChart, chartFacts } from './charts.js';
 
@@ -89,7 +90,7 @@ export async function check({ deckDir, outDir, specPath, qaDir }) {
     const r = item('validate', '공식 OOXML 검증(validate.py)');
     if (!fs.existsSync(PY)) {
       r.status = 'SKIP';
-      r.details.push('.venv 없음 — 공식 검증 건너뜀(선택 의존)');
+      r.details.push('건너뜀 — 검증 도구(.venv)가 없습니다(선택)');
     } else try {
       const out = execFileSync(PY, [VALIDATE, pptx], { encoding: 'utf8' });
       if (!/PASSED/.test(out)) fail(r, out.trim());
@@ -239,6 +240,8 @@ export async function check({ deckDir, outDir, specPath, qaDir }) {
         r.details.push('pdffonts 없음 — PDF 서체 검사 건너뜀(선택: brew install poppler)');
       }
     }
+    const missing = session && !session.skipped ? missingFonts(tokens.fonts) : [];
+    if (missing.length) warn(r, `${[...new Set(missing.map((m) => m.label))].join(' · ')} 서체가 이 PC에 설치돼 있지 않습니다 — PowerPoint가 다른 서체로 그려 줄바꿈과 글자 모양이 다릅니다. 글을 고치기 전에 서체부터 설치하세요(deck doctor)`);
     if (out != null) {
       const used = [...new Set(out.split('\n').slice(2).map((l) => l.split(/\s+/)[0]).filter(Boolean).map((n) => n.replace(/^[A-Z]{6}\+/, '')))];
       const bad = used.filter((n) => !allowed.has(n));
@@ -251,7 +254,7 @@ export async function check({ deckDir, outDir, specPath, qaDir }) {
     for (const n of names) {
       if (!/^ppt\/(slides|charts)\/[^/]+\.xml$/.test(n)) continue;
       const xml = await zip.file(n).async('string');
-      if (/<a:(rPr|defRPr)[^>]*\sb="1"/.test(xml)) fail(r, `${n}: 굵게(b="1") 속성 — 굵기는 서체 이름으로만(DESIGN.md §3.1)`);
+      if (/<a:(rPr|defRPr)[^>]*\sb="1"/.test(xml)) fail(r, `${n}: 굵게(b="1") 속성 — 굵기는 서체 이름으로만(DS-11)`);
     }
     results.push(r);
   }

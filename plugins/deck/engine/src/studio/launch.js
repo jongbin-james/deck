@@ -24,7 +24,10 @@ export async function serve(project) {
   const { officeBackend } = await import('../office/index.js');
   const { probeFolder } = await import('../office/mac.js');
   const probe = () => (officeBackend() === 'mac' ? probeFolder(0) : Promise.resolve({ ok: true }));
-  const opts = { project, onExit: end, probe, ...(process.env.DECK_STUDIO_NO_OPEN ? { open: null } : {}) };
+  const { loadTokens } = await import('../tokens.js');
+  const { BUNDLED_FONTS, missingFonts, recheckFonts } = await import('../fonts.js');
+  const fonts = { folder: BUNDLED_FONTS, missing: () => (recheckFonts(), missingFonts(loadTokens({}).fonts)) };
+  const opts = { project, onExit: end, probe, fonts, ...(process.env.DECK_STUDIO_NO_OPEN ? { open: null } : {}) };
   let s;
   try {
     s = await startStudio({ ...opts, ...keep });

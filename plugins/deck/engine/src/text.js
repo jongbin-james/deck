@@ -152,7 +152,7 @@ export function citeWidth(tokens, style, first = true) {
 }
 
 /**
- * 출처 위첨자 모양(DESIGN.md 앞머리 cite) — 없으면 null(예전 동작: 앞 글 모양 그대로)
+ * 출처 위첨자 모양(디자인 값 cite) — 없으면 null(예전 동작: 앞 글 모양 그대로)
  * 앞 글이 밝은 색(on-accent · dark-ink 계열)이면 강조색 · 어두운 면 위이므로 앞 글 색을 투명하게, 아니면 cite.color
  */
 export function citeStyle(tokens, style) {
@@ -241,7 +241,7 @@ export function toRuns(tokens, layout, opts = {}) {
       }
       if (pc.sup) {
         o.superscript = true;
-        // 출처 위첨자는 어느 글 뒤에 오든 같은 모양: 얇게 · 옅게(DESIGN.md cite — FB-02)
+        // 출처 위첨자는 어느 글 뒤에 오든 같은 모양: 얇게 · 옅게(디자인 값 cite)
         if (cite) {
           o.fontFace = cite.face;
           o.color = cite.color;

@@ -13,12 +13,14 @@
 
 ### Claude 앱(Code 탭)
 
-로컬 세션을 열고 Claude에게 이렇게 시키세요.
+1. [Node LTS](https://nodejs.org)를 설치합니다(이미 있으면 건너뜁니다). 설치한 뒤에는 Claude 앱을 완전히 껐다 켜세요
+2. Code 탭에서 로컬 세션을 열고 아래 글을 그대로 붙여 넣습니다
 
-> `claude plugin marketplace add jongbin-james/deck` 과 `claude plugin install deck@jongbin-james-deck` 을 차례로 실행해 줘
+> deck 플러그인을 설치해 줘. 먼저 `node --version`이 20 이상인지 보고, 없거나 낮으면 nodejs.org에서 LTS를 설치하라고 알려 주고 멈춰 줘. 괜찮으면 `claude plugin marketplace add jongbin-james/deck`과 `claude plugin install deck@jongbin-james-deck`을 차례로 실행해 줘. `claude` 명령을 찾을 수 없으면 `claude` 자리에 `"$CLAUDE_CODE_EXECPATH"`를 써 줘.
 
-끝나면 **새 세션**을 열고 `/deck:start`를 입력합니다. 한 번 등록한 뒤에는 입력창 옆 **+** → **Add plugins**(또는 **Plugins** → **Browse plugins**)에서도 고를 수 있습니다.
+3. **새 세션**을 열고 `/deck:start`를 입력합니다
 
+한 번 등록한 뒤에는 입력창 옆 **+** → **Add plugins**(또는 **Plugins** → **Browse plugins**)에서도 고를 수 있습니다.
 업데이트할 때는 「`claude plugin update deck@jongbin-james-deck` 실행해 줘」라고 시킨 뒤 새 세션을 엽니다.
 
 ### 터미널
@@ -29,25 +31,32 @@
 ```
 
 앱과 터미널은 같은 컴퓨터에서 설정을 함께 쓰므로 한쪽에만 설치하면 됩니다(사용자 범위로 설치했을 때).
+설치할 때 기본 포인트 컬러와 기본 크기를 물어봅니다(비워 두어도 됩니다).
 
-설치할 때 기본 포인트 컬러와 기본 크기를 물어봅니다(비워 두어도 됩니다). 의존성(npm)은 설치 때 자동으로 받습니다.
+### 설치했는데 안 될 때
+
+| 보이는 것 | 까닭 | 할 일 |
+|---|---|---|
+| 「needs npm, which is not installed」 · 「부품(npm 패키지)이 설치되지 않았습니다」 | Node보다 플러그인을 먼저 설치했습니다 | Node를 설치하고 앱을 껐다 켠 뒤 「`claude plugin update deck@jongbin-james-deck` 실행해 줘」 → 새 세션 |
+| `/deck:start`가 목록에 없음 | 설치하기 전에 연 세션입니다 | 새 세션을 엽니다 |
+| 「Pretendard 서체를 설치해 주세요」 | PowerPoint가 쓸 서체가 이 컴퓨터에 없습니다 | 작업 화면의 「서체 폴더 열기」 → 파일 4개 설치 → PowerPoint 다시 켜기 |
 
 ### 자동 업데이트 켜기(권장)
 
-외부 마켓플레이스는 자동 업데이트가 기본으로 꺼져 있습니다. 터미널의 Claude Code에서 `/plugin` → **Marketplaces** → `jongbin-james-deck` → 자동 업데이트를 켜세요. 직접 받으려면 `/plugin update deck`.
+외부 마켓플레이스는 자동 업데이트가 기본으로 꺼져 있습니다. 터미널의 Claude Code에서 `/plugin` → **Marketplaces** → `jongbin-james-deck` → 자동 업데이트를 켜세요.
 
 ## 준비물
 
 | 무엇 | 필수 | 없으면 |
 |---|---|---|
-| Node 20 이상 | 필수 | 엔진이 돌지 않습니다 |
-| [Pretendard](https://github.com/orioncactus/pretendard) 서체(Light · Regular · Medium · SemiBold) | 강력 권장 | 글자 폭 계산이 틀어지고, 시스템 서체로 보입니다 |
-| Microsoft PowerPoint for Mac | 권장 | PPTX만 만들고 PDF · 실제 줄바꿈 검사는 건너뜁니다 |
-| poppler(`brew install poppler`) | 선택 | 장 그림 · PDF 서체 검사를 건너뜁니다 |
+| Node 20 이상 | 필수 | 엔진이 돌지 않습니다. 플러그인보다 먼저 설치하세요 |
+| Microsoft PowerPoint for Mac | 권장 | PPTX까지 만들고, 시안은 미리보기 그림으로 봅니다. PDF는 PPTX를 PowerPoint에서 열어 직접 저장합니다 |
+| [Pretendard](https://github.com/orioncactus/pretendard) 서체 | 권장 | 덱은 똑같이 만들어지지만 PowerPoint가 다른 서체로 바꿔 보여 줍니다. 서체 파일은 플러그인에 들어 있어 작업 화면에서 폴더를 열어 설치하면 됩니다 |
+| poppler(`brew install poppler`) | 선택 | PDF 서체 검사만 건너뜁니다(Mac 기준 — 장 그림은 macOS 기능으로 그립니다) |
 
-처음 한 번 `/deck:deck-setup`으로 점검하세요. PowerPoint 연동은 처음 쓸 때 macOS가 허용을 두 가지 묻습니다 — PowerPoint 폴더 접근(작업 화면을 열 때)과 PowerPoint 제어(첫 시안을 만들 때). 둘 다 「허용」을 눌러 주세요. 답할 때까지 작업이 멈춥니다.
+PowerPoint를 처음 쓸 때 macOS가 허용을 두 가지 묻습니다 — PowerPoint 폴더 접근(작업 화면을 열 때)과 PowerPoint 제어(첫 시안을 만들 때). 둘 다 「허용」을 눌러 주세요. 답할 때까지 작업이 멈춥니다. 무엇이 빠졌는지는 `/deck:deck-setup`이 알려 줍니다.
 
-Windows는 아직 PowerPoint 연동을 준비 중입니다. 프로젝트에 `deck.config.yaml`을 만들고 `office: none`을 적으면 PPTX까지는 만들 수 있습니다.
+Windows에서는 PowerPoint 연동을 아직 준비 중이라 PowerPoint가 없는 Mac과 같습니다 — 따로 설정하지 않아도 PPTX까지 만들고 시안은 미리보기로 봅니다.
 
 ## 쓰기
 
@@ -78,7 +87,16 @@ Windows는 아직 PowerPoint 연동을 준비 중입니다. 프로젝트에 `dec
 
 ## 회사 디자인으로 바꾸기
 
-프로젝트 맨 위에 `deck-design.md`를 두면 기본 디자인 대신 그것을 씁니다. 플러그인의 `DESIGN.md`를 복사해 앞머리(YAML)의 색 · 서체를 바꾸는 것부터 시작하세요.
+프로젝트 맨 위에 `deck-design.yaml`을 두고 **바꿀 값만** 적습니다. 나머지는 기본 디자인을 그대로 씁니다. Claude에게 「바탕을 흰색으로, 카드 모서리를 각지게 바꿔 줘」라고 시켜도 됩니다.
+
+```yaml
+colors:
+  bg: "FFFFFF"     # 바탕
+radius:
+  box: 0           # 카드 모서리
+```
+
+바꿀 수 있는 칸은 플러그인의 `design/base.yaml`에 설명과 함께 있습니다. 강조색은 덱마다 새 덱 화면에서 고릅니다. 0.5.0까지 쓰던 `deck-design.md`(앞머리 YAML)도 계속 됩니다.
 
 ## 보호 장치
 

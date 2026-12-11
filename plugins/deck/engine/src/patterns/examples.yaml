@@ -1,0 +1,306 @@
+# 패턴별 deck.yaml 예 — `deck patterns <이름>`이 그 패턴의 블록을 그대로 보여 준다(주석까지).
+# 수치 · 이름은 형식 예시용 가상값. 시험(engine/test/catalog.test.js)이 스키마 · 빌드 · 린트를 확인하므로 패턴 칸을 바꾸면 여기도 고친다.
+- id: s01
+  pattern: cover
+  title: 2027년 중고 거래 사업 계획
+  subtitle: 검수 센터 확장과 자동 견적 전면 도입
+  meta: [2027년 1월, 사업기획팀]   # 줄마다 한 정보
+
+- id: s02
+  pattern: agenda
+  title: 목차
+  agenda:
+    chapters:
+      - { number: "01", title: 시장 현황, sections: [1.1 시장 규모, 1.2 채널 변화] }
+      - { number: "02", title: 실행 계획, sections: [2.1 일정, 2.2 예산, 2.3 조직] }
+    highlight: 1                   # 선택: 지금 챕터(옅은 강조 면)
+
+- id: s03
+  pattern: section
+  number: "01"                     # 실제 순서일 때만
+  title: 시장 현황
+  lead: 거래가 앱으로 옮겨 간 4년을 봅니다
+
+- id: s04
+  pattern: statement
+  title: 앱에서 끝나는 거래의 시대
+  sub: 매장은 거래보다 확인을 하는 곳이 됐습니다
+
+- id: s05
+  pattern: chart
+  section: 시장
+  title: 4년 만에 두 배로 커진 중고 거래 시장
+  lead: 2021년 이후 해마다 20% 안팎으로 늘었고, 늘어난 거래의 70%가 모바일 앱에서 나왔습니다[^F-08]
+  chart:
+    type: bar
+    unit: 조 원
+    categories: [2021, 2022, 2023, 2024, 2025]
+    series: [{ name: 거래액, values: [20, 24, 30, 36, 41], fact: F-07 }]   # 사실의 value와 같은 순서 · 같은 값(RS-02)
+    highlight: 2025                # 범주(계열 하나) 또는 계열 이름(여러 계열) · 비우면 기본 자리가 강조됨 · none이면 모두 회색
+  note: ["2025년 거래액은 **41조 원**으로 2021년의 2배입니다."]
+# 막대 여럿이 함께 주인공이면(「매출이 몰린 세 지역」) 계열 둘로 나눈 stacked — 주인공 범주 값은 「묶음」 계열, 나머지는 「그 밖」 계열, 빈 자리는 0, 두 계열에 같은 fact, highlight는 묶음 이름
+# combo(막대 + 선)는 단위가 둘 — unit을 비우고 계열 이름에 단위를 붙인다(`거래 건수(만 건)`). 선 계열에 axis: secondary
+
+- id: s06
+  pattern: chart                   # 폭포 + 옆 숫자. table도 aside를 같은 꼴로 쓴다
+  section: 비용
+  title: 검수 인건비 절감으로 25억 원 줄어든 운영비
+  lead: 자동 견적을 들인 뒤 검수 인건비와 물류비가 함께 내려갔습니다
+  chart:
+    type: waterfall
+    unit: 억 원
+    categories: [2024년, 검수 인건비, 물류비, 시스템 투자, 2025년]   # [처음, 항목…, 끝]
+    series: [{ name: 운영비, values: [120, 95], fact: F-11 }, { name: 증감, values: [-18, -12, 5], fact: F-12 }]
+    highlight: none                # 옆 숫자가 주인공
+  aside: [{ value: 25, unit: 억 원, label: 연간 운영비 감소, desc: 2024년보다 21% 적습니다, highlight: true }]
+
+- id: s07
+  pattern: chart                   # 산점: categories = 점 이름, series = [x, y] — 계열 이름이 축 이름. bubble은 셋째 계열 = 크기
+  section: 운영
+  title: 처리가 가장 빠르고 반품도 적은 서울 센터
+  lead: 처리 시간이 긴 센터일수록 반품률이 높습니다
+  chart:
+    type: scatter
+    categories: [서울, 부산, 대구]
+    series:
+      - { name: 처리 시간(시간), values: [5.2, 7.8, 8.4], fact: F-22 }
+      - { name: 반품률(%), values: [2.1, 3.4, 3.9], fact: F-23 }
+    highlight: 서울
+
+- id: s08
+  pattern: table
+  section: 실적
+  title: 매출의 63%를 만든 유통 사업
+  lead: 유통이 전체 매출을 이끌고 물류와 광고가 뒤를 받칩니다
+  kpis:                            # 본문 위 숫자 띠(모든 본문 장 공통 칸) — 출처는 label 안 [^F-xx]
+    - { value: "1,900", unit: 억 원, label: "2025년 매출[^F-11]" }
+    - { value: "63", unit: "%", label: 유통 비중, highlight: true }
+    - { value: "17", unit: "%", label: 1년 성장률 }
+  table:
+    unit: 억 원
+    columns: [{ label: 사업, width: 2 }, { label: 2024년, width: 1.4 }, { label: 2025년, width: 1.4 }]
+    rows:                          # 숫자 칸은 쉼표까지 문자열로 — 엔진이 오른쪽 정렬
+      - { cells: [유통, "1,020", "1,200"], strong: true }   # 강조 행 하나. 강조 열은 columns[].highlight: true
+      - [물류, "410", "460"]
+      - [광고, "190", "240"]
+      - [합계, "1,620", "1,900"]
+    facts: [F-11]
+
+- id: s09
+  pattern: chart                   # 생키: series 대신 links — 링크마다 fact
+  section: 유입
+  title: 검색에서 시작되는 가입의 절반
+  lead: 검색으로 들어온 사람이 첫 등록까지 가장 많이 이어집니다
+  chart:
+    type: sankey
+    unit: 만 명
+    links: [{ from: 검색, to: 가입, value: 30, fact: F-32 }, { from: 추천, to: 가입, value: 28, fact: F-33 }, { from: 가입, to: 첫 등록, value: 18, fact: F-35 }]
+    highlight: 검색
+
+- id: s10
+  pattern: chart                   # 벤: sets 2–3개 + overlap — 원 크기는 같고 값은 라벨
+  section: 경쟁
+  title: 검수와 물류를 함께 하는 회사 4곳
+  lead: 두 가지를 모두 대행하는 곳은 드뭅니다
+  chart:
+    type: venn
+    unit: 곳
+    sets: [{ name: 검수 대행, value: 12, fact: F-37 }, { name: 물류 대행, value: 9, fact: F-38 }]
+    overlap: { label: 둘 다, value: 4, fact: F-40 }
+
+- id: s11
+  pattern: cards
+  section: 성과
+  title: 3.2일에서 0.4일로 줄어든 거래 처리
+  lead: 자동 견적과 예외 검수로 사람이 보는 거래가 크게 줄었습니다
+  cards:
+    highlight: 0                   # 제목이 짚는 카드가 있을 때만. 같은 층위 나열이면 비운다(DS-01)
+    items:
+      - { value: "0.4", unit: 일, label: 거래 1건당 처리 시간, desc: 2019년에는 3.2일이었습니다 }
+      - { value: "95", unit: 억 원, label: 2025년 운영비, desc: 2024년보다 21% 적습니다 }
+      - { value: "4", unit: 곳, label: 검수 센터, desc: 서울과 부산에 두 곳씩 있습니다, quiet: true }   # quiet = 맥락 숫자
+  points: [{ label: 자동 견적, desc: 공급사를 10분 안에 찾습니다 }, { label: 예외 검수, desc: 기준을 벗어난 상품만 사람이 봅니다 }]   # 요점 상자(공통 칸) — 조건 · 약속 2–4개
+  footnotes: [F-03, F-11]
+
+- id: s12
+  pattern: compare
+  section: 효과
+  title: 자동 견적 도입 후 10분으로 줄어든 견적
+  lead: 견적이 빨라지면서 거래 전체도 짧아졌습니다
+  compare:
+    rows: [견적 소요, 거래 1건당 처리]
+    columns:
+      - { label: 도입 전, values: [2일, 3.2일] }
+      - { label: 도입 후, values: [10분, 0.4일], highlight: true }
+  points: [{ label: 견적, desc: 공급사를 자동으로 찾습니다 }, { label: 검수, desc: 예외만 사람이 봅니다 }]
+  footnotes: [F-03]
+
+- id: s13
+  pattern: timeline
+  section: 일정
+  title: 7월 전국으로 확대하는 검수 거래
+  lead: 서울에서 두 달 먼저 운영하고 문제를 고친 뒤 넓힙니다
+  timeline:
+    highlight: 2                   # 제목이 짚는 날짜가 있을 때만(번호는 0부터)
+    items: [{ date: 4월, label: 준비, desc: 화면과 결제를 점검합니다 }, { date: 5월 3일, label: 시범 운영 시작, desc: 서울 두 곳 }, { date: 7월, label: 전국 확대, desc: 네 권역에서 함께 엽니다 }]
+    spans: [{ from: 1, to: 2, label: 시범 운영 2개월 }]   # to는 포함
+  footnotes: [F-30]                # 글 · 도식에서 쓴 숫자의 사실 ID
+
+- id: s14
+  pattern: merge
+  section: 물류
+  title: 두 창고를 합친 통합 센터
+  lead: 나뉘어 있던 재고를 한곳에서 관리해 창고 사이 이동을 없앱니다
+  merge:
+    sources: [{ label: 북부 창고, desc: 유통 재고 }, { label: 남부 창고, desc: 플랫폼 재고 }]
+    target: { label: 통합 센터, desc: 한 재고로 관리합니다 }
+    results: [{ value: "0", unit: 회, label: 창고 간 이동, desc: 지금은 매달 옮깁니다 }, { value: "1", unit: 개, label: 재고 장부, desc: 두 장부를 맞추던 일이 사라집니다 }]
+  footnotes: [F-30]
+
+- id: s15
+  pattern: matrix
+  section: 경쟁
+  title: 결정까지 돕는 유일한 특화 서비스
+  lead: 경쟁사는 정보를 모아 보여 주는 데 머뭅니다
+  matrix:
+    x: { low: 범용, high: 특화 }
+    y: { low: 정보, high: 결정 }
+    items: [{ name: 우리, x: 0.85, y: 0.85, highlight: true }, { name: A사, x: 0.3, y: 0.7 }, { name: B사, x: 0.6, y: 0.25 }]
+
+- id: s16
+  pattern: flow
+  section: 이용 방법
+  title: 요청부터 배송까지 네 단계
+  lead: 고객은 품목만 입력하고 나머지는 시스템이 잇습니다
+  kpis: [{ value: "10", unit: 분, label: "견적까지 걸리는 시간[^F-03]" }, { value: "0.4", unit: 일, label: "거래 1건당 처리 시간[^F-03]" }]
+  flow:                            # 차례 설명이면 highlight를 비운다 — 제목이 한 단계를 짚을 때만 번호(0부터)
+    steps:
+      - { label: 요청, desc: 품목과 수량을 입력합니다, icon: clipboard-list }   # icon은 쓰면 모든 단계에, 서로 다르게
+      - { label: 자동 견적, desc: 조건에 맞는 공급사를 찾습니다, icon: calculator }
+      - { label: 결제, desc: 대금을 맡아 둡니다, icon: wallet }
+      - { label: 배송, desc: 도착을 확인하고 지급합니다, icon: truck }
+  points: [{ label: 요청 변경, desc: 결제 전까지 수량을 바꿉니다 }, { label: 취소, desc: 출고 전에는 전액 돌려드립니다 }]
+
+- id: s17
+  pattern: cycle
+  section: 성장 구조
+  title: 거래가 거래를 부르는 성장 구조
+  lead: 쌓인 거래 데이터가 견적을 빠르게 하고 빠른 견적이 다시 거래를 늘립니다
+  cycle:
+    center: 성장
+    steps: [{ label: 거래 증가, desc: 견적과 주문이 쌓입니다 }, { label: 데이터 축적, desc: 품목별 시세를 압니다 }, { label: 빠른 견적, desc: 10분 안에 답합니다 }]
+  footnotes: [F-03]
+
+- id: s18
+  pattern: hierarchy
+  section: 조직
+  title: 검수 본부가 이끄는 운영 조직
+  lead: 상품 상태를 확인하는 일을 한 본부에 모았습니다
+  hierarchy:
+    highlight: 검수 본부           # 노드 이름
+    root: { label: 운영 총괄, desc: 거래 전체를 책임집니다 }
+    children:
+      - { label: 검수 본부, desc: 상품 상태를 확인합니다, children: [{ label: 입고 검수 }, { label: 품질 등급 }] }
+      - { label: 물류 본부, desc: 보관과 배송을 맡습니다 }
+
+- id: s19
+  pattern: hub
+  section: 생태계
+  title: 거래 플랫폼 하나로 모이는 네 주체
+  lead: 판매자와 검수, 물류, 결제가 같은 화면에서 이어집니다
+  hub:                             # highlight를 비우면 가운데가 강조, 번호(0부터)면 둘레 항목
+    center: { label: 거래 플랫폼, desc: 한 화면에서 처리합니다 }
+    items: [{ label: 판매자, desc: 상품을 올립니다 }, { label: 검수 센터, desc: 상태를 확인합니다 }, { label: 물류 창고, desc: 보관하고 보냅니다 }, { label: 결제, desc: 대금을 맡아 둡니다 }]
+
+- id: s20
+  pattern: stack
+  section: 신뢰 구조
+  title: 검수 위에 쌓이는 재거래
+  lead: 모든 상품을 확인하기 때문에 첫 거래가 다음 거래로 이어집니다
+  stack:
+    shape: pyramid                 # 비우면 같은 폭의 층. 층은 위 → 아래 순서
+    highlight: 0
+    layers: [{ label: 재거래, desc: 같은 판매자에게 다시 삽니다 }, { label: 첫 거래, desc: 검수 결과를 보고 삽니다 }, { label: 검수, desc: 모든 상품을 확인합니다 }]
+
+- id: s21
+  pattern: steps
+  section: 판매자 성장
+  title: 전문 판매자로 올라가는 세 단계
+  lead: 판매가 쌓일수록 수수료가 줄고 쓸 수 있는 창고가 늘어납니다
+  steps:
+    highlight: 2                   # 제목이 짚는 목표 단계가 있을 때만
+    items: [{ label: 첫 판매, desc: 검수 대행으로 시작합니다 }, { label: 반복 판매, desc: 시세 알림을 받습니다 }, { label: 전문 판매자, desc: 전용 창고를 씁니다 }]
+
+- id: s22
+  pattern: swot
+  section: 전략
+  title: 검수 역량으로 지키는 선두 자리
+  lead: 대형 플랫폼이 따라오기 전에 검수 범위를 넓힙니다
+  swot:
+    highlight: strengths           # strengths | weaknesses | opportunities | threats — 비워도 된다
+    strengths: [모든 상품을 직접 검수합니다]
+    weaknesses: [물류 비용이 경쟁사보다 높습니다]
+    opportunities: [중고 가전 거래가 늘고 있습니다]
+    threats: [대형 플랫폼이 검수를 시작했습니다]
+  takeaway: 올해 안에 가전 검수를 전국으로 넓힙니다   # 결론 · 요청 · 조건 한 문장이 있을 때만
+
+- id: s23
+  pattern: panels                  # 칸 쓰는 법 · 구성 요소는 deck-compose references/spec-guide.md 「칸 배치」
+  section: 2.2 물량 분석
+  title: 출고의 75%를 차지하는 상위 15개 품목
+  lead: A등급 품목을 출고장 가까이 두면 피킹 동선이 가장 크게 줄어듭니다
+  panels:
+    layout: L                      # 첫 칸이 왼쪽 두 줄 높이
+    split: [3, 2]
+    heights: [3, 2]                # 오른쪽 위(표) · 아래(목록) 높이 비율
+    cells:
+      - title: 등급별 출고 비중
+        chart: { type: bar, unit: "%", categories: [A, B, C], series: [{ name: 비중, values: [75, 18, 7], fact: F-41 }], highlight: A }
+      - title: 등급 기준
+        table:
+          columns: [{ label: 등급 }, { label: 품목 수 }, { label: 비중 }]
+          rows: [[A, "15", "75%"], [B, "40", "18%"], [C, "95", "7%"]]
+          facts: [F-41]
+      - title: 보관 원칙
+        list: { items: [A등급은 출고장 옆에 둡니다, C등급은 상단 랙에 둡니다] }
+
+- id: s24
+  pattern: gantt
+  section: 2.3 일정
+  title: 8주 준비로 맞추는 6월 1일 정식 출시
+  lead: 4월 5일에 시작해 시범 운영과 회원 이전을 차례로 마칩니다
+  gantt:
+    start: "2027-04-05"            # 날짜는 따옴표
+    end: "2027-06-06"              # 비우면 가장 늦은 날짜
+    scale: week                    # week | day
+    highlight: 정식 출시           # 강조 행 이름 하나
+    rows:
+      - { label: 시범 운영, start: "2027-04-19", end: "2027-05-07", group: 준비 }   # group이 바뀌면 묶음 이름 줄이 생긴다
+      - { label: 화면 보완, start: "2027-05-03", end: "2027-05-14", group: 준비 }
+      - { label: 회원 정보 이전, start: "2027-05-17", end: "2027-05-28", group: 이전, note: 12일 }
+      - { label: 정식 출시, at: "2027-06-01", group: 이전 }   # 이정표(마름모)
+  footnotes: [F-30]
+
+- id: s25
+  pattern: team
+  section: 팀
+  title: 유통과 소프트웨어를 모두 아는 팀
+  lead: 세 사람이 같은 회사에서 8년을 함께 일했습니다
+  kpis: [{ value: "33", unit: 년, label: 세 사람의 업계 경력 }, { value: "8", unit: 년, label: 함께 일한 기간 }]
+  team:
+    people:                        # 사진은 실제 사진만 — photo: 00_inbox/team/p1.jpg(덱 폴더 기준, 정사각으로 자름)
+      - { name: 김가나, role: 대표, bio: [유통 15년, 전 예시상사 영업본부장, 검수 센터 네 곳 개설] }
+      - { name: 이다라, role: 기술 총괄, bio: [검색과 추천 10년, 자동 견적 엔진 설계] }
+      - { name: 박마바, role: 재무 총괄, bio: [회계법인 8년, 투자 유치 세 차례] }
+  takeaway: 검수 본부장 한 명을 4월까지 더 뽑습니다
+
+- id: s26
+  pattern: sources                 # 하나만 둔다 — 길면 엔진이 장을 나눈다. 손으로 나누려면 range: [1, 12]
+  title: 출처
+  files: hide                      # 받은 자료의 파일 이름을 적지 않는다
+
+- id: s27
+  pattern: closing
+  title: 검수로 믿고 사는 중고 거래
+  sub: 4월 시범 운영 참여를 요청드립니다
+  contact: [사업기획팀, 02-000-0000]

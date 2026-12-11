@@ -1,4 +1,4 @@
-// DESIGN.md 앞머리 → 엔진 토큰. 엔진이 쓰는 디자인 값은 모두 여기서 나온다(코드에 하드코딩 금지).
+// design/base.yaml → 엔진 토큰. 엔진이 쓰는 디자인 값은 모두 여기서 나온다(코드에 하드코딩 금지).
 // 덱별로 바꿀 수 있는 것은 강조색(deck.accent · 옅은 면 deck.accentSoft)과 제목 서체(deck.fonts.display)뿐이다.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -22,8 +22,17 @@ function findProject(start) {
  * DECK_PROJECT → CLAUDE_PROJECT_DIR(훅) → 플러그인이면 현재 폴더 기준(Bash 도구에는 CLAUDE_PROJECT_DIR가 없다) → 개발용 하네스는 ROOT
  */
 export const PROJECT = process.env.DECK_PROJECT || process.env.CLAUDE_PROJECT_DIR || (IS_PLUGIN ? findProject(process.cwd()) : ROOT);
-/** 디자인 정본 — 사용자 프로젝트에 deck-design.md가 있으면 그것(배포판에서 회사 디자인으로 바꿀 때), 없으면 기본 DESIGN.md */
-export const DESIGN_PATH = process.env.DECK_DESIGN || [path.join(PROJECT, 'deck-design.md')].find((p) => PROJECT !== ROOT && fs.existsSync(p)) || path.join(ROOT, 'DESIGN.md');
+/** 디자인 값의 정본 */
+export const DESIGN_PATH = path.join(ROOT, 'design', 'base.yaml');
+/**
+ * 회사 디자인 — 정본 위에 덮어쓰는 파일. DECK_DESIGN → 프로젝트의 deck-design.yaml(바꿀 칸만) → deck-design.md(0.5.0까지의 방식: 앞머리 YAML).
+ * 개발용 하네스(PROJECT = ROOT)에서는 쓰지 않는다
+ */
+export function designOverride(project = PROJECT) {
+  if (process.env.DECK_DESIGN) return process.env.DECK_DESIGN;
+  if (project === ROOT) return null;
+  return ['deck-design.yaml', 'deck-design.yml', 'deck-design.md'].map((f) => path.join(project, f)).find((f) => fs.existsSync(f)) || null;
+}
 
 const HEX = /^[0-9A-Fa-f]{6}$/;
 const REQUIRED = ['canvas', 'colors', 'fonts', 'type', 'weights', 'spacing', 'grid', 'radius', 'stroke', 'chart', 'diagram', 'table', 'icon', 'emphasis', 'card'];
@@ -31,8 +40,20 @@ const ROLES = ['number', 'cover', 'title', 'lead', 'body', 'caption', 'source'];
 
 export function readFrontmatter(text) {
   const m = String(text).match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n/);
-  if (!m) throw new Error('DESIGN.md 맨 앞에 --- 로 둘러싼 앞머리가 없습니다');
+  if (!m) throw new Error('맨 앞에 --- 로 둘러싼 앞머리(YAML)가 없습니다');
   return yaml.load(m[1]);
+}
+
+/** 디자인 파일 하나 → 값 묶음. .md는 앞머리만 읽는다. 파일 이름을 붙여 알린다 */
+export function readDesign(file) {
+  const text = fs.readFileSync(file, 'utf8');
+  try {
+    const v = /\.md$/i.test(file) ? readFrontmatter(text) : yaml.load(text);
+    if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error('칸: 값 꼴의 YAML이어야 합니다');
+    return v;
+  } catch (e) {
+    throw new Error(`디자인 파일 ${path.basename(file)}을 읽을 수 없습니다: ${e.message}`);
+  }
 }
 
 export function normHex(v) {
@@ -60,7 +81,7 @@ export class Tokens {
     if (c == null) throw new Error('색이 비어 있습니다');
     const s = String(c).replace(/^#/, '');
     if (HEX.test(s)) return s.toUpperCase();
-    if (!(s in this.colors)) throw new Error(`DESIGN.md에 없는 색 토큰: ${c}`);
+    if (!(s in this.colors)) throw new Error(`디자인 값에 없는 색 토큰: ${c}`);
     return this.colors[s];
   }
 
@@ -77,7 +98,7 @@ export class Tokens {
   /** 글자 역할 → 크기·굵기·행간·색·자간과 서체 */
   style(role, overrides = {}) {
     const t = this.fm.type[role];
-    if (!t) throw new Error(`DESIGN.md type에 없는 역할: ${role}`);
+    if (!t) throw new Error(`디자인 값 type에 없는 역할: ${role}`);
     const size = typeof t.size === 'object' ? t.size[this.mode] : t.size;
     const weight = overrides.weight ?? t.weight;
     if (!this.fm.weights.allowed.includes(Number(weight))) throw new Error(`허용되지 않은 굵기 ${weight}(허용: ${this.fm.weights.allowed.join('·')})`);
@@ -103,7 +124,7 @@ export class Tokens {
   icon() {
     const t = this.fm.icon;
     const pick = (v) => (typeof v === 'object' ? v[this.mode] : v);
-    if (t.set !== 'lucide') throw new Error(`아이콘 세트는 lucide만 지원합니다(DESIGN.md icon.set: ${t.set})`);
+    if (t.set !== 'lucide') throw new Error(`아이콘 세트는 lucide만 지원합니다(icon.set: ${t.set})`);
     return { size: pick(t.size), stroke: pick(t.stroke), gap: pick(t.gap), color: t.color };
   }
 
@@ -128,7 +149,7 @@ export class Tokens {
   /** 도형 차트 토큰(DV-14) → { fill, highlight, track, link, linkHighlight, target, gap, band, node, labelPad } — band는 모드별 값 */
   plot() {
     const t = this.fm.plot;
-    if (!t) throw new Error('DESIGN.md 앞머리에 plot 칸(도형 차트 토큰)이 없습니다');
+    if (!t) throw new Error('디자인 값(design/base.yaml)에 plot 칸(도형 차트 토큰)이 없습니다');
     const pick = (v) => (typeof v === 'object' ? v[this.mode] : v);
     // 섞은 색 { color, mix } = 그 색 mix + 바탕(1 − mix). 강조색이 무채색이어도 맥락 흐름과 구분되게
     const mixed = (v) => (v && typeof v === 'object' ? mixHex(this.color(v.color), this.color('bg'), v.mix) : v);
@@ -158,7 +179,7 @@ export class Tokens {
 }
 
 /**
- * DESIGN.md를 읽어 토큰을 만든다.
+ * 디자인 값(design/base.yaml + 회사 디자인)을 읽어 토큰을 만든다.
  * deck = deck.yaml의 deck 칸: { mode: present|read, accent, fonts: { display, families } }
  */
 const DENSITY_GROUPS = ['grid', 'card', 'diagram', 'table', 'chart', 'kpi', 'panel', 'image', 'gantt'];
@@ -173,16 +194,17 @@ export function deepMerge(base, over) {
   return out;
 }
 
-export function loadTokens({ designPath = DESIGN_PATH, deck = {} } = {}) {
-  let fm = readFrontmatter(fs.readFileSync(designPath, 'utf8'));
+export function loadTokens({ designPath = DESIGN_PATH, override = designOverride(), deck = {} } = {}) {
+  let fm = readDesign(designPath);
+  if (override) fm = deepMerge(fm, readDesign(override));
   const mode = deck.mode || 'read';
   if (!['present', 'read'].includes(mode)) throw new Error(`mode는 present 또는 read: ${mode}`);
-  // 조밀 모드(DESIGN.md §4.2) — read에서만. 덮어쓰기는 허용 묶음만(색 · 서체 · 글자 크기는 두 모드가 같다)
+  // 조밀 모드(DESIGN.md §4.2 · density.dense) — read에서만. 덮어쓰기는 허용 묶음만(색 · 서체 · 글자 크기는 두 모드가 같다)
   const density = deck.density || 'standard';
   if (!['standard', 'dense'].includes(density)) throw new Error(`density는 standard 또는 dense: ${density}`);
   const merge = (over, groups, where) => {
     const bad = Object.keys(over || {}).filter((k) => !groups.includes(k));
-    if (bad.length) throw new Error(`DESIGN.md ${where}는 ${groups.join('·')}만 덮어씁니다: ${bad.join(', ')}`);
+    if (bad.length) throw new Error(`디자인 값 ${where}는 ${groups.join('·')}만 덮어씁니다: ${bad.join(', ')}`);
     fm = { ...fm };
     for (const [k, v] of Object.entries(over || {})) fm[k] = deepMerge(fm[k], v);
   };
@@ -190,15 +212,15 @@ export function loadTokens({ designPath = DESIGN_PATH, deck = {} } = {}) {
     if (mode !== 'read') throw new Error('조밀 모드(density: dense)는 read 모드에서만 씁니다');
     merge(fm.density?.dense, DENSITY_GROUPS, 'density.dense');
   }
-  // 슬라이드 크기(DESIGN.md sizes) — 16x9가 기본값. 다른 크기는 묶음을 덮어쓰고, 조밀 모드면 그 크기의 dense를 한 번 더
+  // 슬라이드 크기(sizes) — 16x9가 기본값. 다른 크기는 묶음을 덮어쓰고, 조밀 모드면 그 크기의 dense를 한 번 더
   const size = deck.size || '16x9';
   if (!SIZES.includes(size)) throw new Error(`size는 ${SIZES.join(' · ')} 가운데 하나: ${size}`);
   const sz = fm.sizes?.[size] || {};
   const { layout = null, dense: sizeDense, ...sizeOver } = sz;
   merge(sizeOver, SIZE_GROUPS, `sizes.${size}`);
   if (density === 'dense' && sizeDense) merge(sizeDense, DENSITY_GROUPS, `sizes.${size}.dense`);
-  for (const k of REQUIRED) if (!fm[k]) throw new Error(`DESIGN.md 앞머리에 ${k} 칸이 없습니다`);
-  for (const r of ROLES) if (!fm.type[r]) throw new Error(`DESIGN.md type에 ${r} 역할이 없습니다`);
+  for (const k of REQUIRED) if (!fm[k]) throw new Error(`디자인 값(design/base.yaml)에 ${k} 칸이 없습니다`);
+  for (const r of ROLES) if (!fm.type[r]) throw new Error(`디자인 값 type에 ${r} 역할이 없습니다`);
   const colors = {};
   for (const [k, v] of Object.entries(fm.colors)) colors[k] = normHex(v);
   if (deck.accent) colors.accent = normHex(deck.accent);
@@ -209,7 +231,7 @@ export function loadTokens({ designPath = DESIGN_PATH, deck = {} } = {}) {
   if (deck.fonts?.display) {
     const id = deck.fonts.display;
     const found = Object.entries(fonts.families).find(([k, f]) => k === id || f.label === id);
-    if (!found) throw new Error(`제목 서체 ${id}가 fonts.families에 없습니다. DESIGN.md §3.4 절차로 등록하세요.`);
+    if (!found) throw new Error(`제목 서체 ${id}가 디자인 값 fonts.families에 없습니다. DESIGN.md §3.4 절차로 등록하세요.`);
     fonts.display = found[0];
   }
   const t = new Tokens(fm, { mode, colors, fonts });

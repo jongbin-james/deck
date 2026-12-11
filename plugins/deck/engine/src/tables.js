@@ -37,7 +37,7 @@ export function stretchRows(args, extra) {
 /**
  * spec = { columns: [{label, align?, width?}], rows: [[...] | {cells:[...], strong?}] }
  * box = { x, y, w } (pt)
- * over = 표 토큰을 덮어쓸 묶음(앞머리 table.sources처럼 table과 같은 칸 이름) — 출처 표는 행 한도 없이
+ * over = 표 토큰을 덮어쓸 묶음(디자인 값 table.sources처럼 table과 같은 칸 이름) — 출처 표는 행 한도 없이
  * 반환: { rows(pptxgenjs), options, height, rowHeights, issues[], refs[] (각주 사실 ID) }
  */
 export function tableArgs(tokens, spec, box, id, over = null) {
@@ -87,13 +87,17 @@ export function tableArgs(tokens, spec, box, id, over = null) {
   };
 
   const rows = [];
+  const lays = []; // 칸마다 잰 글(미리보기가 줄바꿈을 그대로 쓴다)
   const rowHeights = [];
   // 머리 행
   {
     let h = 0;
+    const row = [];
+    lays.push(row);
     const cells = cols.map((c, ci) => {
       const hs = hiCols[ci] ? tokens.style(headRole, { weight: tokens.fm.weights.strong, color: 'ink' }) : head;
       const lay = measure(plainText(c.label), hs, colW[ci], ci, aligns[ci]); // 표 칸은 위첨자를 그리지 않는다(단위 줄로 모음) — 잴 때도 뺀다
+      row.push(lay);
       h = Math.max(h, lay.height);
       const [l, r] = cellPad(ci, aligns[ci]);
       return {
@@ -115,12 +119,15 @@ export function tableArgs(tokens, spec, box, id, over = null) {
     const rowStyle = r.strong ? tokens.style(cellRole, { weight: tokens.fm.weights.strong, leading: cellLead }) : body;
     const hiStyle = tokens.style(cellRole, { weight: tokens.fm.weights.strong, color: 'ink', leading: cellLead });
     let h = 0;
+    const row = [];
+    lays.push(row);
     const cells = cols.map((_, ci) => {
       const style = hiCols[ci] ? hiStyle : rowStyle;
       const raw = formatCell(r.cells[ci]);
       const m = raw.match(/\[\^([A-Za-z0-9_-]+)\]/g);
       if (m) refs.push(...m.map((x) => x.slice(2, -1)));
       const lay = measure(plainText(raw), style, colW[ci], ci, aligns[ci]);
+      row.push(lay);
       h = Math.max(h, lay.height);
       const [l, rr] = cellPad(ci, aligns[ci]);
       return {
@@ -144,6 +151,7 @@ export function tableArgs(tokens, spec, box, id, over = null) {
     height,
     baseHeight: height, // 글 높이대로의 높이(늘리기 전)
     rowHeights,
+    cells: lays,
     colW,
     issues,
     refs,

@@ -12,7 +12,7 @@ skills: ["deck:deck-research"]
 
 > 배포판 경로 — 이 문서와 references에 나오는 이름은 아래로 읽는다
 > - 엔진 명령 `deck …` = `node "${CLAUDE_PLUGIN_ROOT}/engine/src/cli.js" …` (Bash 작업 폴더 = 사용자 프로젝트, 덱은 그 아래 `decks/`). 한 번에 하나씩, `cd` · `&&` · `|` 없이 실행하고 덱 파일은 Write · Edit 도구로 쓴다 — 그래야 사용자에게 허용을 묻지 않는다
-> - `DESIGN.md` = 프로젝트 맨 위 `deck-design.md`가 있으면 그것, 없으면 `${CLAUDE_PLUGIN_ROOT}/DESIGN.md` · `templates/` = `${CLAUDE_PLUGIN_ROOT}/templates/`
+> - `DESIGN.md` = `${CLAUDE_PLUGIN_ROOT}/DESIGN.md`(값은 엔진이 `design/base.yaml`에서 읽는다) · `templates/` = `${CLAUDE_PLUGIN_ROOT}/templates/`
 > - 다른 스킬의 references = `${CLAUDE_PLUGIN_ROOT}/skills/<스킬>/references/`
 
 ## 역할

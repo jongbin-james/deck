@@ -8,7 +8,7 @@ import { iconPoints, pathPoints } from './icons.js';
 // pptxgenjs는 문서 속성(제목·회사)을 이스케이프하지 않는다 → 직접 이스케이프
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-/** 덱 만들기: 슬라이드 크기(DESIGN.md sizes) · 테마 서체 · 마스터 3종(CONTENT · FRAME · FRAME_DARK) */
+/** 덱 만들기: 슬라이드 크기(design/base.yaml sizes) · 테마 서체 · 마스터 3종(CONTENT · FRAME · FRAME_DARK) */
 export function createPresentation(tokens, grid, deck) {
   const pptx = new PptxGenJS();
   if (tokens.layout) pptx.layout = tokens.layout;

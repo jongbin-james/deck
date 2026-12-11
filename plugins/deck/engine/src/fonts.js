@@ -7,7 +7,11 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import * as fontkit from 'fontkit';
+
+/** 함께 넣은 서체(Pretendard 4굵기, OFL) — 설치하지 않은 PC에서도 글자 폭을 재고 미리보기를 그린다. 출처 · 해시: assets/fonts/SOURCE.md */
+export const BUNDLED_FONTS = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'assets', 'fonts');
 
 const fileCache = new Map();
 const fontCache = new Map();
@@ -52,30 +56,54 @@ const psOf = (file) => {
   }
 };
 
-/** 서체 폴더를 직접 훑어 PostScript 이름에 맞는 파일 — 파일 이름이 패밀리 이름을 담은 것부터 본다 */
-export function scanFontFile(postscriptName, dirs = fontDirs()) {
+/** 서체 폴더를 직접 훑어 PostScript 이름에 맞는 파일 — 파일 이름이 패밀리 이름을 담은 것부터. all이 아니면 거기까지만 본다(나머지를 다 열면 몇 초 걸린다) */
+export function scanFontFile(postscriptName, dirs = fontDirs(), { all = true } = {}) {
   const files = listFontFiles(dirs);
   const key = postscriptName.split('-')[0].toLowerCase().replace(/[^a-z0-9]/g, '');
   const likely = files.filter((f) => path.basename(f).toLowerCase().replace(/[^a-z0-9]/g, '').includes(key));
-  for (const group of [likely, files.filter((f) => !likely.includes(f))]) {
+  for (const group of [likely, all ? files.filter((f) => !likely.includes(f)) : []]) {
     for (const f of group) if (psOf(f).includes(postscriptName)) return f;
   }
   return null;
 }
 
-/** PostScript 이름에 해당하는 설치 파일 경로 — fc-list가 있으면 그것으로, 없으면(Windows 등) 서체 폴더를 훑는다. 없으면 null. */
-export function resolveFontFile(postscriptName) {
+/** 설치된 서체 파일 — fc-list가 있으면 그것으로, 없으면(Windows 등) 서체 폴더를 훑는다. 없으면 null. */
+export function installedFontFile(postscriptName) {
   if (fileCache.has(postscriptName)) return fileCache.get(postscriptName);
-  let out = null;
-  try {
-    out = execFileSync('fc-list', [`:postscriptname=${postscriptName}`, 'file'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
-  } catch {
-    out = null;
+  let file = null;
+  // 시험용: 서체가 하나도 설치되지 않은 PC처럼 — 동봉본만 쓴다
+  if (!process.env.DECK_NO_INSTALLED_FONTS) {
+    let out = null;
+    try {
+      out = execFileSync('fc-list', [`:postscriptname=${postscriptName}`, 'file'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+    } catch {
+      out = null;
+    }
+    file = out == null ? null : out.split('\n').map((s) => s.trim().replace(/:$/, '')).find(Boolean) || null;
+    if (!file) file = scanFontFile(postscriptName, fontDirs(), { all: !bundledFontFile(postscriptName) });
   }
-  let file = out == null ? null : out.split('\n').map((s) => s.trim().replace(/:$/, '')).find(Boolean) || null;
-  if (!file) file = scanFontFile(postscriptName);
   fileCache.set(postscriptName, file);
   return file;
+}
+
+/** 동봉한 서체 파일 — 없으면 null */
+export const bundledFontFile = (postscriptName) => {
+  const f = path.join(BUNDLED_FONTS, `${postscriptName}.otf`);
+  return fs.existsSync(f) ? f : null;
+};
+
+/** 글자 폭을 잴 서체 파일 — 설치본, 없으면 동봉본. 둘 다 없으면 null */
+export const resolveFontFile = (postscriptName) => installedFontFile(postscriptName) || bundledFontFile(postscriptName);
+
+/** 「설치 안 됨」으로 기억한 것을 잊는다 — 작업 화면을 켜 둔 채 서체를 설치했을 때 */
+export function recheckFonts() {
+  for (const [k, v] of fileCache) if (!v) fileCache.delete(k);
+}
+
+/** 디자인 값에 적힌 본문 · 제목 서체 가운데 이 PC에 설치되지 않은 것 — [{ label, ps, bundled }]. PowerPoint는 설치된 서체만 쓴다 */
+export function missingFonts(fonts) {
+  const ids = [...new Set([fonts.text, fonts.display])];
+  return ids.flatMap((id) => Object.values(fonts.families[id]?.weights || {}).map((w) => ({ label: fonts.families[id].label, ps: w.ps, bundled: !!bundledFontFile(w.ps) }))).filter((w) => !installedFontFile(w.ps));
 }
 
 /** fontkit 글꼴 객체. TTC면 PostScript 이름이 맞는 것을 고른다. */

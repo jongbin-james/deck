@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { IS_PLUGIN, ROOT, loadTokens } from './tokens.js';
-import { resolveFontFile, loadFont } from './fonts.js';
+import { BUNDLED_FONTS, bundledFontFile, installedFontFile, loadFont } from './fonts.js';
 
 const VENV_PY = path.join(ROOT, '.venv', 'bin', 'python');
 const run = (cmd, args, opts = {}) => {
@@ -70,7 +70,7 @@ export async function doctor({ live = false } = {}) {
     const r = run(VENV_PY, ['-c', 'import sys, defusedxml, lxml, PIL, pptx; print("%d.%d" % sys.version_info[:2])']);
     const ok = r.ok && Number(r.out.split('.')[1]) >= 10 && r.out.startsWith('3.');
     add(optional(ok), `.venv 파이썬 ${r.ok ? r.out : ''}`, ok ? 'defusedxml·lxml·Pillow·python-pptx' : r.out.slice(0, 160));
-  } else add(optional(false), '.venv 없음(선택)', '없으면 공식 OOXML 검증 · 접촉 시트를 건너뜁니다. 설치: python3 -m venv .venv → .venv/bin/pip install defusedxml lxml pillow python-pptx openpyxl');
+  } else if (!IS_PLUGIN) add(optional(false), '.venv 없음(선택)', '없으면 공식 OOXML 검증 · 접촉 시트를 건너뜁니다. 설치: python3 -m venv .venv → .venv/bin/pip install defusedxml lxml pillow python-pptx openpyxl');
 
   if (lab) {
     const py3 = run('python3', ['-c', 'import sys; print("%d.%d" % sys.version_info[:2])']);
@@ -95,14 +95,15 @@ export async function doctor({ live = false } = {}) {
   }
   if (process.env.CLAUDE_CODE_EFFORT_LEVEL) add('WARN', `CLAUDE_CODE_EFFORT_LEVEL=${process.env.CLAUDE_CODE_EFFORT_LEVEL}`, '이 환경변수가 실행자 · 스킬의 effort 자동 설정을 모두 덮습니다 — 자동 설정을 쓰려면 지우세요');
 
-  // 서체: DESIGN.md에 등록한 굵기마다 설치 파일 · 임베딩 허용 · 중복 설치
+  // 서체: 디자인 값(design/base.yaml)에 등록한 굵기마다 설치 파일 · 임베딩 허용 · 중복 설치
   try {
     const t = loadTokens({});
     for (const [id, fam] of Object.entries(t.fm.fonts.families)) {
       for (const [w, e] of Object.entries(fam.weights)) {
-        const file = resolveFontFile(e.ps);
+        const file = installedFontFile(e.ps);
         if (!file) {
-          add(id === t.fm.fonts.text ? 'FAIL' : 'WARN', `서체 ${fam.label} ${w}(${e.ps})`, '설치 안 됨');
+          const bundled = bundledFontFile(e.ps);
+          add(!bundled && id === t.fm.fonts.text ? 'FAIL' : 'WARN', `서체 ${fam.label} ${w}(${e.ps})`, bundled ? `설치 안 됨 — 글자 폭은 함께 든 서체로 잽니다. PowerPoint에 이 서체로 보이려면 설치: ${path.join(BUNDLED_FONTS, path.basename(bundled))}` : '설치 안 됨');
           continue;
         }
         const fc = run('fc-list', [`:postscriptname=${e.ps}`, 'file']);
@@ -116,7 +117,7 @@ export async function doctor({ live = false } = {}) {
       }
     }
   } catch (e) {
-    add('FAIL', 'DESIGN.md 토큰', e.message);
+    add('FAIL', '디자인 값', e.message);
   }
 
   {
@@ -131,7 +132,7 @@ export async function doctor({ live = false } = {}) {
     const v = run('defaults', ['read', path.join(app, 'Contents', 'Info.plist'), 'CFBundleShortVersionString']);
     add('PASS', `PowerPoint 연동 mac ${v.ok ? v.out : ''}`, 'PDF · 실제 줄바꿈 조회 · 재저장 검사에 씀');
   } else if (office === 'win') add('WARN', 'PowerPoint 연동 win', 'Windows 연동은 준비 중 — deck pdf가 실패합니다. deck.config.yaml office: none으로 PPTX만 만드세요');
-  else add(optional(false), 'PowerPoint 연동 없음(none)', 'PPTX만 만들고 PDF · 실제 줄바꿈 검사는 건너뜁니다. PDF는 PowerPoint에서 직접 저장');
+  else add(optional(false), 'PowerPoint 연동 없음(none)', 'PPTX까지 만들고 시안은 미리보기 그림으로 보여 줍니다. PDF · 실제 줄바꿈 검사는 건너뜁니다(PDF는 PowerPoint에서 직접 저장)');
   if (office === 'mac') {
     const { probeFolder, FOLDER_WAITING, FOLDER_DENIED } = await import('./office/mac.js');
     const f = await probeFolder(5000);
@@ -140,7 +141,7 @@ export async function doctor({ live = false } = {}) {
   for (const bin of ['pdftoppm', 'pdffonts']) {
     const r = run(bin, ['-v']);
     const ok = r.ok || /version/i.test(r.out);
-    add(optional(ok), `${bin}(선택)`, ok ? 'poppler' : '없으면 장 그림 · PDF 서체 검사를 건너뜁니다. 설치: brew install poppler');
+    add(optional(ok), `${bin}(선택)`, ok ? 'poppler' : `${bin === 'pdffonts' ? 'PDF 서체 검사를 건너뜁니다' : process.platform === 'darwin' ? '장 그림은 macOS 기능으로 대신 그립니다' : '장 그림을 건너뜁니다'}. 설치: brew install poppler`);
   }
   if (lab) {
     const settings = path.join(ROOT, '.claude', 'settings.json');

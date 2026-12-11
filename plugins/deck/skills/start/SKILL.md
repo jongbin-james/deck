@@ -8,7 +8,7 @@ argument-hint: "[만들 것에 대한 설명]"
 
 > 배포판 경로 — 이 문서와 references에 나오는 이름은 아래로 읽는다
 > - 엔진 명령 `deck …` = `node "${CLAUDE_PLUGIN_ROOT}/engine/src/cli.js" …` (Bash 작업 폴더 = 사용자 프로젝트, 덱은 그 아래 `decks/`). 한 번에 하나씩, `cd` · `&&` · `|` 없이 실행하고 덱 파일은 Write · Edit 도구로 쓴다 — 그래야 사용자에게 허용을 묻지 않는다
-> - `DESIGN.md` = 프로젝트 맨 위 `deck-design.md`가 있으면 그것, 없으면 `${CLAUDE_PLUGIN_ROOT}/DESIGN.md` · `templates/` = `${CLAUDE_PLUGIN_ROOT}/templates/`
+> - `DESIGN.md` = `${CLAUDE_PLUGIN_ROOT}/DESIGN.md`(값은 엔진이 `design/base.yaml`에서 읽는다) · `templates/` = `${CLAUDE_PLUGIN_ROOT}/templates/`
 > - 다른 스킬의 references = `${CLAUDE_PLUGIN_ROOT}/skills/<스킬>/references/`
 
 - 입력: $ARGUMENTS
@@ -24,7 +24,8 @@ argument-hint: "[만들 것에 대한 설명]"
    - **이어서** — `deck progress`로 남은 조건 · 최근 기록을, brief.md 「결정 기록」으로 정한 것을 읽고 열린 단계부터. 「다시 확인 필요」 단계는 산출물이 남아 있으니 바뀐 앞 단계와 어긋나는 곳만 고친다
    - **완성된 덱** — 화면에서는 답 없이 바로 열리므로 오지 않는다. 고칠 곳을 남겼을 때만 덱 이름과 의견이 함께 온다. 화면 없이 고른 것이면 최종본 위치를 알리고 「다음 작업」을 묻는다
 4. 명령이 「작업 화면을 쓰지 않습니다」로 끝났으면 `references/screen.md` 「화면 없이」대로 — 선택 창의 포인트 컬러 · 크기 권장안은 위 명령에 적힌 값(비어 있으면 무채색 · 16:9)
-- 처음 쓰는 PC면 새 덱을 받은 뒤 `deck doctor`를 한 번 돌려, 결과에 영향을 주는 FAIL(서체 없음 · PowerPoint 없음)만 다음 질문에 한 줄로 알린다 — 자세한 점검은 `/deck:deck-setup`
+- 1번 명령이 `node`를 찾을 수 없다거나 「부품(npm 패키지)이 설치되지 않았습니다」로 끝나면 덱을 시작하지 않는다 — `/deck:deck-setup`의 첫 두 줄대로 푸는 법을 짧게 알린다
+- 처음 쓰는 PC면 새 덱을 받은 뒤 `deck doctor`를 한 번 돌려, FAIL이 있을 때만 다음 질문에 한 줄로 알린다 — 서체 미설치(WARN)와 PowerPoint 없음은 작업 화면이 스스로 안내한다. 자세한 점검은 `/deck:deck-setup`
 
 ## 단계
 
@@ -61,7 +62,7 @@ argument-hint: "[만들 것에 대한 설명]"
 ## 지킬 것
 
 - 숫자는 `01_research/facts.yaml`의 사실 ID로만 쓴다. 출처 없는 숫자, 그럴듯한 둥근 숫자 금지
-- 디자인 값은 디자인 정본(플러그인의 DESIGN.md, 프로젝트에 `deck-design.md`가 있으면 그것)에서만 온다
+- 색 · 크기 · 간격은 엔진이 디자인 값(플러그인의 `design/base.yaml` + 프로젝트의 `deck-design.yaml`)에서 가져온다 — deck.yaml에 적지 않는다
 - 덱 내용은 `03_spec/deck.yaml`로만 바꾼다. `04_out`의 PPTX를 손으로 고치지 않는다
 - 사용자가 준 자료(`00_inbox`)는 원본 그대로 둔다. brief의 `confidential_terms`(검색 금지어)는 웹 검색에 넣지 않는다(훅이 막음)
 - PowerPoint를 강제 종료하지 않는다 — 사용자가 열어 둔 문서가 있을 수 있다. `deck pdf`가 실패하면 보고만 한다

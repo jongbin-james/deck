@@ -234,14 +234,14 @@ function buildSlide(base, s) {
 }
 
 /**
- * opts = { deckDir, spec(경로), outDir, name }
- * 반환: { ok, pptx, layoutPath, issues, errors }
+ * 장마다 요소를 계산한다(파일은 쓰지 않는다) — build는 PPTX로, 미리보기(preview/svg.js)는 SVG로 그린다.
+ * opts = { deckDir, spec(경로) } · 반환: { errors } 또는 { errors: [], spec, tokens, grid, slides: [{ s, els, master, foot }], issues, deckSources, cites }
  */
-export async function build(opts) {
-  const { deckDir, outDir } = opts;
+export function compose(opts) {
+  const { deckDir } = opts;
   const specPath = opts.spec || path.join(deckDir, '03_spec', 'deck.yaml');
   const { spec, errors } = loadSpec(specPath);
-  if (errors.length) return { ok: false, errors, issues: [] };
+  if (errors.length) return { errors };
   const tokens = loadTokens({ deck: spec.deck });
   const grid = makeGrid(tokens);
   const store = loadFacts(deckDir);
@@ -303,7 +303,18 @@ export async function build(opts) {
     issues.push({ level: 'warn', slide: '-', id: 'deck', rule: 'DV-09', msg: '출처 표기 안 함(none)인데 출처 장이 있습니다 — 장을 빼거나 deck.citations를 바꿉니다' });
   }
 
-  // 그리기
+  return { errors: [], spec, tokens, grid, slides: built, issues, deckSources, cites };
+}
+
+/**
+ * opts = { deckDir, spec(경로), outDir, name }
+ * 반환: { ok, pptx, layoutPath, issues, errors }
+ */
+export async function build(opts) {
+  const { outDir } = opts;
+  const scene = compose(opts);
+  if (scene.errors.length) return { ok: false, errors: scene.errors, issues: [] };
+  const { spec, tokens, grid, slides: built, issues, deckSources, cites } = scene;
   const pptx = createPresentation(tokens, grid, spec.deck);
   const plans = [];
   let lastSection = null;

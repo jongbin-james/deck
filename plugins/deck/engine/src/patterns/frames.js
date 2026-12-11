@@ -5,7 +5,7 @@ import { imageEl } from '../images.js';
 import { logoContrast } from '../png.js';
 
 /**
- * 틀 장 로고(DS-37): 장의 logo → 덱 로고(밝은 면 deck.logo · 어두운 면 deck.logo-dark). 크기는 앞머리 logo.
+ * 틀 장 로고(DS-37): 장의 logo → 덱 로고(밝은 면 deck.logo · 어두운 면 deck.logo-dark). 크기는 디자인 값 logo.
  * where = 'top'(표지 — 제목 시작선 높이 왼쪽) | 'bottom'(맺음 — 본문 하단선 오른쪽). 바탕에 묻히는 로고는 주의
  */
 function logoEl(ctx, s, dark, where) {

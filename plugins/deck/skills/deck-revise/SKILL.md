@@ -8,7 +8,7 @@ effort: high
 
 > 배포판 경로 — 이 문서와 references에 나오는 이름은 아래로 읽는다
 > - 엔진 명령 `deck …` = `node "${CLAUDE_PLUGIN_ROOT}/engine/src/cli.js" …` (Bash 작업 폴더 = 사용자 프로젝트, 덱은 그 아래 `decks/`). 한 번에 하나씩, `cd` · `&&` · `|` 없이 실행하고 덱 파일은 Write · Edit 도구로 쓴다 — 그래야 사용자에게 허용을 묻지 않는다
-> - `DESIGN.md` = 프로젝트 맨 위 `deck-design.md`가 있으면 그것, 없으면 `${CLAUDE_PLUGIN_ROOT}/DESIGN.md` · `templates/` = `${CLAUDE_PLUGIN_ROOT}/templates/`
+> - `DESIGN.md` = `${CLAUDE_PLUGIN_ROOT}/DESIGN.md`(값은 엔진이 `design/base.yaml`에서 읽는다) · `templates/` = `${CLAUDE_PLUGIN_ROOT}/templates/`
 > - 다른 스킬의 references = `${CLAUDE_PLUGIN_ROOT}/skills/<스킬>/references/`
 
 원장 `05_qa/feedback.jsonl`(추가만)과 보기 파일 `feedback.md`는 `deck feedback`이 관리한다. 직접 고치지 않는다.
@@ -44,7 +44,7 @@ effort: high
 - copy · design: deck.yaml의 해당 장만(`deck:slide-composer` 수정 회차 또는 메인) → `deck render`(작업본) → 눈 검사
 - logic: storyline.md → 목차 재확인 → 시안부터
 - fact: 그 사실만 다시 정리(리서치를 고른 덱이면 그 질문만 `deck:researcher`) → `facts merge` → 핵심 수치표 갱신 → 목차 재확인 → 시안부터
-- **판은 한 번에** — 같은 차례에 받은 지적을 모두 반영한 뒤 `deck snapshot` 한 번으로 새 판을 만들고, 그 의견들을 닫은 다음(「닫기」) `AskUserQuestion` 「시안 확인」으로 보여 준다. 지적마다 판을 만들지 않는다
+- 받은 지적을 **모두** 반영한 뒤 `deck snapshot` 한 번 → 그 의견들을 닫고(「닫기」) → `AskUserQuestion` 「시안 확인」
 - 반영할 수 없거나 반영하면 다른 규칙과 부딪히면(예: 강조색 두 개) 이유와 대안을 말하고 사용자가 정하게 한다
 
 ## 4. 닫기

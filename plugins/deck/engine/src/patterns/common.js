@@ -29,7 +29,7 @@ export function text(ctx, id, role, box, paras, opts = {}) {
 }
 
 /**
- * 아이콘 요소 하나(Lucide). 크기·선 굵기는 DESIGN.md icon 토큰. 없는 이름이면 null(검사는 checkStepIcons · 린트 DV-13)
+ * 아이콘 요소 하나(Lucide). 크기·선 굵기는 디자인 값 icon. 없는 이름이면 null(검사는 checkStepIcons · 린트 DV-13)
  * opts = { color } — 강조 면 위에서는 'on-accent'
  */
 export function icon(ctx, id, name, x, y, opts = {}) {

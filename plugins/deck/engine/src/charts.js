@@ -591,7 +591,7 @@ export function chartArgs(tokens, spec, size) {
   }
 
   if (t === 'line') {
-    // DV-15: §5 표와 어긋나는 선 — 점이 두 개뿐이면 기울기 · 비교, 계열 하나에 점이 적으면 막대. 여러 계열의 추이는 점 수와 무관하게 선
+    // DV-15: 유형 고르기 표(chart-catalog.md)와 어긋나는 선 — 점이 두 개뿐이면 기울기 · 비교, 계열 하나에 점이 적으면 막대. 여러 계열의 추이는 점 수와 무관하게 선
     const minPts = tokens.fm.chart['line-min-points'];
     if (cats.length === 2) {
       warnings.push(series.length > 1

@@ -20,7 +20,7 @@ export const LAYER_NAME = {
   critic: '채점 기준(design-critic · story-critic · fact-checker)',
   rule: '규칙 원자(DS · AT · DV · CP · SL · RS)',
   procedure: '절차(스킬 · 실행자 지시)',
-  principle: '원칙 · 취향(DESIGN.md §1 · 토큰)',
+  principle: '원칙 · 취향(DESIGN.md §1 · design/base.yaml)',
 };
 const ATOM_SRC = {
   DS: 'DESIGN.md', AT: 'DESIGN.md', DV: 'DESIGN.md',

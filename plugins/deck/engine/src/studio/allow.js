@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-const SUB = new Set(['init', 'use', 'progress', 'done', 'reopen', 'wait', 'received', 'note', 'lint', 'facts', 'story', 'patterns', 'icons', 'logo', 'build', 'pdf', 'shots', 'check', 'render', 'snapshot', 'finalize', 'feedback', 'lessons', 'exemplar', 'effort', 'doctor', 'studio', 'help']);
+const SUB = new Set(['init', 'use', 'progress', 'done', 'reopen', 'wait', 'received', 'note', 'lint', 'facts', 'story', 'patterns', 'icons', 'logo', 'build', 'pdf', 'shots', 'preview', 'layout', 'check', 'render', 'snapshot', 'finalize', 'feedback', 'lessons', 'exemplar', 'effort', 'doctor', 'studio', 'help']);
 const PROTECTED = /(^|[/\\])(progress\.json|feedback\.jsonl|feedback\.md|auto-report\.json|chat\.jsonl)$|[/\\](04_out|00_inbox|05_qa[/\\]review)([/\\]|$)/;
 
 /**

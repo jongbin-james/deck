@@ -5,8 +5,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { PROJECT, ROOT } from './tokens.js';
 import { bindSession, claudePid, holderOf, readBinding, sessionId } from './sessions.js';
+
+// Node 없이 플러그인을 깔면 npm 패키지가 빠진 채 「설치 성공」으로 끝난다(2026-12-11 실측) — 영어 오류 대신 푸는 법을 알린다
+try {
+  import.meta.resolve('js-yaml');
+} catch {
+  console.error('엔진에 필요한 부품(npm 패키지)이 설치되지 않았습니다 — Node 없이 플러그인을 설치하면 이렇게 됩니다.');
+  console.error('Node가 있는 지금 `claude plugin update deck@jongbin-james-deck`을 실행하면 부품이 채워집니다(개발용은 cd engine && npm install). 끝나면 새 세션을 여세요.');
+  process.exit(1);
+}
+const { IS_PLUGIN, PROJECT, ROOT } = await import('./tokens.js');
 
 const DECKS = path.join(PROJECT, 'decks');
 const CURRENT = path.join(DECKS, '.current');
@@ -132,6 +141,17 @@ const COMMANDS = {
     return r.ok ? 0 : 1;
   },
 
+  // 빌드한 장의 배치를 글로 — 그림 없이 줄바꿈 · 빈 자리를 볼 때. 장 ID를 주면 그 장만
+  async layout(pos, flags) {
+    const { layoutView } = await import('./layoutview.js');
+    const ids = pos.filter((p) => /^s\d+[a-z]*$/.test(p));
+    const deckDir = resolveDeck(pos.find((p) => !ids.includes(p)));
+    const file = path.join(versionDir(deckDir, { version: flags.version || 'work' }), 'layout.json');
+    if (!fs.existsSync(file)) throw new Error('배치 자료가 없습니다 — deck build를 먼저 실행하세요');
+    console.log(layoutView(JSON.parse(fs.readFileSync(file, 'utf8')), ids));
+    return 0;
+  },
+
   async pdf(pos, flags) {
     const { officeSession, officeBackend } = await import('./office/index.js');
     const deckDir = resolveDeck(pos[0]);
@@ -190,7 +210,20 @@ const COMMANDS = {
       if (st.status === 0) fs.writeFileSync(path.join(qa, 'text.md'), st.stdout);
       else console.log(`  주의 텍스트 추출 실패: ${(st.stderr || '').trim().split('\n').pop()}`);
     }
-    console.log(`PNG ${pngs.length}장${sheet ? ` · 접촉 시트: ${path.relative(PROJECT, sheet)}` : ' (접촉 시트 건너뜀 — .venv 없음)'}${st?.status === 0 ? ' · text.md' : ''}`);
+    console.log(`PNG ${pngs.length}장${sheet ? ` · 접촉 시트: ${path.relative(PROJECT, sheet)}` : (IS_PLUGIN ? '' : ' (접촉 시트 건너뜀 — .venv 없음)')}${st?.status === 0 ? ' · text.md' : ''}`);
+    return 0;
+  },
+
+  // PowerPoint 없이 장 그림 — 시안 화면이 쓴다. 실제와 조금 다를 수 있어 판정에는 쓰지 않는다
+  async preview(pos) {
+    const { compose } = await import('./build.js');
+    const { writePreviews } = await import('./preview/svg.js');
+    const deckDir = resolveDeck(pos[0]);
+    const scene = compose({ deckDir });
+    if (scene.errors.length) throw new Error(`deck.yaml 스키마 오류: ${scene.errors[0]}`);
+    const dir = path.join(qaDirOf(deckDir, versionDir(deckDir)), 'preview');
+    const files = writePreviews(scene, dir);
+    console.log(`미리보기 ${files.length}장: ${path.relative(PROJECT, dir)} — 차트 축 · 여백은 어림이라 PowerPoint와 조금 다를 수 있습니다`);
     return 0;
   },
 
@@ -208,7 +241,7 @@ const COMMANDS = {
     return r.ok ? 0 : 1;
   },
 
-  /** build → pdf → shots → check 한 번에 */
+  /** build → pdf → shots(PowerPoint가 없으면 preview) → check 한 번에 */
   async render(pos, flags) {
     const b = await COMMANDS.build(pos, flags);
     if (b !== 0 && !flags.force) {
@@ -218,6 +251,10 @@ const COMMANDS = {
     const pass = { timeout: flags.timeout, 'no-query': flags['no-query'] };
     if ((await COMMANDS.pdf(pos, pass)) !== 0) return 1;
     await COMMANDS.shots(pos, pass);
+    // PowerPoint 그림이 없으면 미리보기라도 — 시안 화면에서 글만 보고 고르지 않게
+    const deckDir = resolveDeck(pos[0]);
+    const png = path.join(qaDirOf(deckDir, versionDir(deckDir)), 'png'); // 그리다 실패해도 빈 폴더는 남는다
+    if (!fs.existsSync(png) || !fs.readdirSync(png).length) await COMMANDS.preview(pos, pass);
     return COMMANDS.check(pos, pass);
   },
 
@@ -249,22 +286,52 @@ const COMMANDS = {
     return 0;
   },
 
+  // 인자 없으면 이름과 쓰임 한 줄씩 · 이름을 주면 그 패턴의 칸 · 문안 예산 · 예 · --all은 전부(예 빼고)
   async patterns(pos, flags) {
-    const { catalog, commonBudget } = await import('./patterns/index.js');
+    const { catalog, commonBudget, patternExamples } = await import('./patterns/index.js');
     const list = catalog();
     if (flags.json) {
       console.log(JSON.stringify(list, null, 1));
       return 0;
     }
-    for (const p of list) {
+    // 「chart:waterfall」 — 차트 유형의 예. 그냥 chart면 막대 예 하나만
+    const types = pos.filter((n) => n.startsWith('chart:')).map((n) => n.slice(6));
+    const names = [...new Set(pos.map((n) => n.split(':')[0]))];
+    const unknown = names.filter((n) => !list.some((p) => p.name === n));
+    if (unknown.length) {
+      console.error(`없는 패턴: ${unknown.join(', ')} — 있는 것: ${list.map((p) => p.name).join(' · ')}`);
+      return 1;
+    }
+    const picked = flags.all ? list : list.filter((p) => names.includes(p.name));
+    if (!picked.length) {
+      for (const p of list) console.log(`- ${p.name}: ${p.summary}`);
+      console.log('');
+      for (const line of commonBudget()) console.log(line);
+      console.log('\n칸 · 문안 예산 · 예는 쓸 패턴 이름으로 본다: `deck patterns chart cards table`(전부는 --all)');
+      return 0;
+    }
+    const examples = flags.all ? {} : patternExamples();
+    const typeOf = (b) => /^ {4}type: (\S+)/m.exec(b)?.[1];
+    if (examples.chart) {
+      const all = examples.chart;
+      const have = all.map(typeOf);
+      const want = types.filter((t) => have.includes(t));
+      examples.chart = all.filter((b) => (want.length ? want : [have[0]]).includes(typeOf(b)));
+      examples.chartMore = have.slice(1).map((t) => `chart:${t}`);
+    }
+    for (const p of picked) {
       console.log(`\n## ${p.name}${p.chrome ? '' : ' (틀 장 — 머리꼬리 없음)'}`);
       console.log(p.summary);
       if (p.required.length) console.log(`필수: ${p.required.join(', ')}`);
       if (p.fields.length) console.log(`칸: ${p.fields.join(', ')}`);
       for (const b of p.budget) console.log(`- ${b}`);
+      if (examples[p.name]) console.log(`\n\`\`\`yaml\n${examples[p.name].join('\n\n')}\n\`\`\``);
+      if (p.name === 'chart' && examples.chartMore) console.log(`형식이 다른 유형의 예: deck patterns ${examples.chartMore.join(' ')}`);
     }
-    console.log('');
-    for (const line of commonBudget()) console.log(line);
+    if (flags.all) {
+      console.log('');
+      for (const line of commonBudget()) console.log(line);
+    }
     return 0;
   },
 
@@ -679,24 +746,26 @@ const HELP = `사용: deck <명령> [인자] [덱] [옵션]   (덱을 빼면 이
   use <덱> · progress [--stages|--all] · done N [--confirm "사유"] · reopen N --reason "…"
   wait "무엇" · received "무엇" · note "한 줄"
 리서치·검사
-  facts check|merge · story · story apply <의견 파일>(화면에서 고친 목차를 옮김) · lint [파일] [--rules] [--json] · patterns [--json] · icons [영어 낱말] [--limit N]
+  facts check|merge · story · story apply <의견 파일>(화면에서 고친 목차를 옮김) · lint [파일] [--rules] [--json] · patterns [이름 … | --all | --json](이름을 주면 칸 · 예산 · 예) · icons [영어 낱말] [--limit N]
   logo ink <PNG> [--color FFFFFF]                  로고 가공본(잉크색 · 흰색)을 같은 폴더에 새 파일로 — 바탕에 묻히는 로고(DS-37)
 만들기
-  render [--force] [--timeout 초] [--no-query]   작업본(04_out/work)에 덮어씀 = build → pdf → shots → check
+  render [--force] [--timeout 초] [--no-query]   작업본(04_out/work)에 덮어씀 = build → pdf → shots(PowerPoint가 없으면 preview) → check
   snapshot [--force]                              작업본을 보여 줄 판(vN)으로 고정 — 시안 · 수정본 확인 때만
   finalize [--version vN]                         마지막 판(또는 지정 판)을 final/로
   build · pdf · shots · check [--version work|vN]  render를 나눠서
+  preview                                         PowerPoint 없이 장 그림(작업본) — 보기용, 판정에는 안 씀
+  layout [sNN …] [--version work|vN]              빌드한 장의 배치를 글로(줄바꿈 · 빈 자리)
 피드백
   feedback add "내용" --type copy|design|logic|fact [--slide sNN] · feedback list
   feedback import <05_qa/review/파일> --types …   화면에서 남긴 의견을 한 번에 기록(--types 없이 부르면 목록만)
-  feedback close FB-01 --note "…" --lesson L-01|--once "사유" · feedback reject FB-01 --note "…"
-학습(재발 방지)
+  feedback close FB-01 --note "…"${IS_PLUGIN ? '' : ' --lesson L-01|--once "사유"'} · feedback reject FB-01 --note "…"
+${IS_PLUGIN ? '' : `학습(재발 방지)
   lessons [--checklist] [--type design,copy] · lessons check · lessons find 낱말… · lessons layers
   exemplar add <쪽번호> --why "…" [--version vN] [--kind praise|draft] [--slide sNN] · exemplar list
 effort(추론 깊이 — 정본 library/effort-policy.yaml)
   effort <실행자|스킬|main> [--round N] [--items N] [--kind overflow|copy|design|logic] [--recur] · effort --table · effort --check
-환경
-  doctor [--live] · selftest [--live]`;
+`}환경
+  doctor [--live]${IS_PLUGIN ? '' : ' · selftest [--live]'}`;
 
 export async function main(argv) {
   const [cmd, ...rest] = argv;

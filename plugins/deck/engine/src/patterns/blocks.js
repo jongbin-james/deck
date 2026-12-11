@@ -1,7 +1,7 @@
 // 시각 부품 장 — DESIGN.md §4.1 「장마다 시각 중심 하나」.
 // 패턴: cards(큰 숫자 카드) · compare(비교) · timeline(타임라인) · merge(합류)
 // 공통 부품: bottomSlots(요점 상자 points · 핵심 문장 띠 takeaway — 모든 본문 장) · asideCards(옆 숫자 — chart·table)
-// 카드 = 면(rect) + 그 위 글상자. 면 색·여백·간격은 DESIGN.md card 토큰, 크기는 type 토큰에서만 온다.
+// 카드 = 면(rect) + 그 위 글상자. 면 색·여백·간격은 디자인 값(design/base.yaml) card, 크기는 type 토큰에서만 온다.
 import { text, icon } from './common.js';
 import { layoutText } from '../text.js';
 import { checkStepIcons } from '../icons.js';
@@ -157,7 +157,7 @@ export function bottomSlots(ctx, s, a) {
 export function kpiStrip(ctx, s, a) {
   const { tokens } = ctx;
   const K = tokens.fm.kpi;
-  if (!K) throw new Error('DESIGN.md 앞머리에 kpi 칸이 없습니다');
+  if (!K) throw new Error('디자인 값에 kpi 칸이 없습니다');
   const pick = (v) => (v && typeof v === 'object' ? v[tokens.mode] : v);
   const pad = pick(K.pad);
   const gap = pick(K.gap);

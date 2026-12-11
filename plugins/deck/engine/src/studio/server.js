@@ -42,8 +42,8 @@ const HOW = {
   stop: '마치기 전에 처리합니다 — 답을 쓰고, 확인받을 것이 있으면 AskUserQuestion으로 묻습니다.',
   wake: '처리하고 답을 씁니다 — 확인받을 것이 있으면 AskUserQuestion으로 묻습니다.',
 };
-const FILE_OK = /^[^/]+\/(05_qa\/(work|v\d+)\/png\/slide-\d+\.png|04_out\/v\d+\/deck\.(pptx|pdf)|final\/[^/]+\.(pptx|pdf))$/;
-const TYPES = { '.png': 'image/png', '.pdf': 'application/pdf', '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation' };
+const FILE_OK = /^[^/]+\/(05_qa\/(work|v\d+)\/(png\/slide-\d+\.png|preview\/slide-\d+\.svg)|04_out\/v\d+\/deck\.(pptx|pdf)|final\/[^/]+\.(pptx|pdf))$/;
+const TYPES = { '.png': 'image/png', '.svg': 'image/svg+xml', '.pdf': 'application/pdf', '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation' };
 const ASKED_IN_TERMINAL = '답을 기다리는 질문이 Claude 창에 있습니다';
 const FAILURE = { rate_limit: '사용량 한도에 닿았습니다. 한도가 풀린 뒤 이어 주세요.', authentication_failed: '로그인이 풀렸습니다. Claude에서 /login을 입력해 주세요.', billing_error: '결제 정보에 문제가 있습니다.', server_error: 'Claude 서버가 응답하지 않습니다.', max_output_tokens: '한 번에 쓸 수 있는 길이를 넘었습니다.' };
 const MAX_TAIL = 4 * 1024 * 1024; // 기록 파일을 한 번에 읽는 상한
@@ -63,12 +63,12 @@ export function buildStamp(html = STUDIO_HTML) {
 }
 
 /**
- * 서버를 연다. opts: project · decksDir · port · token · hookToken · html · open(주소를 여는 함수, null이면 안 엶) · probe(PowerPoint 폴더에 써 보는 함수 — 끝날 때까지 기다림, null이면 안 해 봄) · wait(시험용 시간 값)
+ * 서버를 연다. opts: project · decksDir · port · token · hookToken · html · open(주소를 여는 함수, null이면 안 엶) · probe(PowerPoint 폴더에 써 보는 함수 — 끝날 때까지 기다림, null이면 안 해 봄) · fonts({ missing() → 설치 안 된 서체 [{ label, bundled }], folder: 동봉 서체 폴더 } — null이면 안 봄) · wait(시험용 시간 값)
  * 반환: { url, port, token, hookToken, close() }
  */
-export function startStudio({ project, decksDir = path.join(project, 'decks'), port = 0, token = crypto.randomBytes(16).toString('hex'), hookToken = crypto.randomBytes(16).toString('hex'), html = STUDIO_HTML, maxBytes = MAX_BYTES, open = openDefault, onExit, probe = null, wait = {}, guideDir = GUIDE_DIR } = {}) {
+export function startStudio({ project, decksDir = path.join(project, 'decks'), port = 0, token = crypto.randomBytes(16).toString('hex'), hookToken = crypto.randomBytes(16).toString('hex'), html = STUDIO_HTML, maxBytes = MAX_BYTES, open = openDefault, onExit, probe = null, fonts = null, wait = {}, guideDir = GUIDE_DIR } = {}) {
   if (!fs.existsSync(html)) throw new Error(`작업 화면 파일이 없습니다: ${html} — studio-ui에서 npm run build`);
-  const T = { tab: 30000, poll: 15000, probe: 1500, idle: 10 * 60000, tick: 2000, settle: 2000, lease: 30000, ...wait }; // lease: 훅이 받았다고 알릴 때까지 — 넘기면 다시 줄로
+  const T = { tab: 30000, poll: 15000, probe: 1500, idle: 10 * 60000, tick: 2000, settle: 2000, lease: 30000, fonts: 10000, ...wait }; // lease: 훅이 받았다고 알릴 때까지 — 넘기면 다시 줄로
   const page = fs.readFileSync(html);
   const stamp = buildStamp(html);
   const schema = JSON.parse(fs.readFileSync(SCHEMA_PATH, 'utf8'));
@@ -224,6 +224,21 @@ export function startStudio({ project, decksDir = path.join(project, 'decks'), p
     clearTimeout(late);
     probing = false;
     show(r.ok ? '' : 'denied');
+  };
+
+  /** 설치 안 된 서체 — PowerPoint는 설치된 서체만 쓴다. 설치할 때까지만 가끔 다시 본다 */
+  let fontNote = null;
+  let fontsAt = 0;
+  const checkFonts = () => {
+    if (!fonts || (fontsAt && !fontNote) || Date.now() - fontsAt < T.fonts) return fontNote;
+    fontsAt = Date.now();
+    try {
+      const gone = fonts.missing();
+      fontNote = gone.length ? { label: [...new Set(gone.map((f) => f.label))].join(' · '), canOpen: gone.every((f) => f.bundled) } : null;
+    } catch {
+      fontNote = null;
+    }
+    return fontNote;
   };
 
   // ── 대화 ────────────────────────────────────────
@@ -456,6 +471,7 @@ export function startStudio({ project, decksDir = path.join(project, 'decks'), p
       permissions: w ? w.permissions.filter((p) => p.status === 'pending').map(({ id, title, detail }) => ({ id, title, detail })) : [],
       maxBytes,
       ...(folder ? { folder } : {}),
+      ...(checkFonts() ? { fonts: fontNote } : {}),
       defaults: w?.defaults || {},
       ...(w ? { window: windowInfo(w), chat: { items: w.chat.slice(-200).map(publicItem), listening: listen }, pins: dir ? pinsView(dir, w.pinStates) : [] } : {}),
       ...(!w && W.size > 1 ? { windows: windows().filter((x) => !x.ended).map(windowInfo) } : {}),
@@ -1099,6 +1115,7 @@ export function startStudio({ project, decksDir = path.join(project, 'decks'), p
     const st = fs.statSync(f);
     res.writeHead(200, {
       ...HEAD, 'Content-Type': TYPES[path.extname(f)] || 'application/octet-stream', 'Content-Length': st.size,
+      ...(path.extname(f) === '.svg' ? { 'Content-Security-Policy': "default-src 'none'; img-src data:; style-src 'unsafe-inline'" } : {}), // 그림으로만 쓴다 — 따로 열어도 스크립트가 돌지 않게
       'Cache-Control': u.searchParams.get('v') && !name ? 'private, max-age=86400' : 'no-store',
       ...(name ? { 'Content-Disposition': `attachment; filename="deck${path.extname(f)}"; filename*=UTF-8''${encodeURIComponent(safeName(name)).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)}` } : {}),
     });
@@ -1210,6 +1227,11 @@ export function startStudio({ project, decksDir = path.join(project, 'decks'), p
       if (u.pathname === '/api/check') return send(res, 200, { notes: checkCopy(w, body) });
       if (u.pathname === '/api/chat') return send(res, 200, { ok: true, ...chat(w, body) });
       if (u.pathname === '/api/pin') return send(res, 200, { ok: true, ...pin(w, body) });
+      if (u.pathname === '/api/fonts') {
+        if (!fonts?.folder || !fontNote?.canOpen) return send(res, 409, { error: '열 폴더가 없습니다' });
+        open?.(fonts.folder); // 주소가 아니라 서버가 아는 폴더 하나만 연다
+        return send(res, 200, { ok: true });
+      }
       if (u.pathname === '/api/permission') {
         const p = findPerm(body.id);
         if (p?.status === 'pending') p.status = body.behavior === 'allow' ? 'allow' : 'deny';

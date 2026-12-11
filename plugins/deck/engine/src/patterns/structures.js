@@ -2,7 +2,7 @@
 // 규칙: 노드 7개 이하(DV-10) · 연결선은 한 종류(diagram.line · stroke.rule — 구조를 잇는 선이라 화살표 없음) ·
 // 라운드 radius.node(DV-11) · 노드는 흰 면 채움(diagram.node-fill), 테두리 없음 · 강조 노드 하나만 강조색 면 + on-accent 글자(DV-12) ·
 // 아이콘은 선택(DV-13 — 쓰면 그 묶음 모두에). 배치 계산: 위계는 d3-hierarchy tree(DOM 없음, 버전 고정), 나머지는 격자 계산.
-// 그리는 일은 render.js. 색 · 두께 · 여백은 DESIGN.md 앞머리 diagram · stroke · radius · grid · spacing 토큰에서만.
+// 그리는 일은 render.js. 색 · 두께 · 여백은 디자인 값(design/base.yaml)의 diagram · stroke · radius · grid · spacing에서만.
 import { hierarchy as d3Hierarchy, tree as d3Tree } from 'd3-hierarchy';
 import { text, icon, NOTE_BUDGET } from './common.js';
 import { stepIcons, maxNodes, noteRight } from './diagrams.js';

@@ -195,6 +195,13 @@ export function iconPoints(name, sizeIn) {
   return icon.node.flatMap(([tag, attrs]) => pathPoints(elementPath(tag, attrs), k, name));
 }
 
+/** 아이콘 → 24×24 상자 기준 SVG 경로 목록(미리보기) */
+export function iconPaths(name) {
+  const icon = resolveIcon(name);
+  if (!icon) throw new Error(`Lucide에 없는 아이콘: ${name}`);
+  return icon.node.map(([tag, attrs]) => elementPath(tag, attrs));
+}
+
 /**
  * 도식 단계의 아이콘 검사(DV-13) — 패턴(build)과 린트가 같이 쓴다.
  * 반환 { used: 아이콘을 쓰는가, problems: [문장] }

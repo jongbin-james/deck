@@ -1,5 +1,5 @@
 // 간트(gantt) — 일정 막대. 왼쪽 이름 칸 + 오른쪽 날짜 축(주 · 일 눈금). 막대는 맥락 색, 강조 막대 · 이정표 하나만 강조색.
-// 장 하나를 채우는 gantt 패턴과 panels의 gantt 칸이 같은 drawGantt를 쓴다. 값은 DESIGN.md 앞머리 gantt 토큰.
+// 장 하나를 채우는 gantt 패턴과 panels의 gantt 칸이 같은 drawGantt를 쓴다. 값은 디자인 값(design/base.yaml) gantt.
 import { text } from './common.js';
 import { lineWidth } from '../text.js';
 

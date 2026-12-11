@@ -1,4 +1,5 @@
-// 패턴 등록부 — `deck patterns`가 이 목록을 그대로 보여 준다(문서보다 우선하는 정본).
+// 패턴 등록부 — `deck patterns`가 이 목록을 그대로 보여 준다(문서보다 우선하는 정본). 패턴별 예는 examples.yaml.
+import fs from 'node:fs';
 import { cover, section, statement, closing } from './frames.js';
 import { chart, table } from './data.js';
 import { matrix, cycle, flow } from './diagrams.js';
@@ -45,7 +46,7 @@ export function slideTables(s) {
 
 /**
  * 모든 장에 공통인 칸과 한도(`deck patterns` 끝줄). 숫자는 손으로 적지 않는다 — 줄 수는 머리 · 린트와 같은 함수,
- * 개수 한도는 DESIGN.md 앞머리에서 읽는다(문구만 낡아 안내대로 쓰면 주의에 걸리던 것 — 회고 5회차)
+ * 개수 한도는 디자인 값(design/base.yaml)에서 읽는다(문구만 낡아 안내대로 쓰면 주의에 걸리던 것 — 회고 5회차)
  */
 export function commonBudget() {
   const std = loadTokens({ deck: { mode: 'read' } }).fm;
@@ -69,4 +70,15 @@ export function catalog() {
     fields: Object.keys(p.schema.properties || {}),
     budget: p.budget,
   }));
+}
+
+/** 패턴별 deck.yaml 예(examples.yaml) → { 이름: [블록 글 …] }. 주석까지 그대로 보여 주려고 글로 자른다 */
+export function patternExamples() {
+  const text = fs.readFileSync(new URL('./examples.yaml', import.meta.url), 'utf8');
+  const out = {};
+  for (const block of text.split(/^(?=- id: )/m).slice(1)) {
+    const name = /^ {2}pattern: (\S+)/m.exec(block)?.[1];
+    (out[name] ||= []).push(block.trimEnd());
+  }
+  return out;
 }

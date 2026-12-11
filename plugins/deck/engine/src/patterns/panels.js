@@ -1,7 +1,7 @@
 // 칸 배치(panels) — DESIGN.md §4.2 「조밀 읽기형」. 본문을 칸 2–6개(2행 이하)로 나누고, 칸마다 제목(선택) + 구성 요소 하나.
 // 구성 요소: table · chart · list · text · cards(작은 카드) · flow · image · kpi · hierarchy · logos · gantt
 // 표 · 차트 · 위계는 원래 패턴 빌더를 칸 영역에 그대로 부른다(요소 id = `${장}.p${칸}.chart` — 차트 파트 이름이 겹치지 않게).
-// 간격 · 색 · 한도는 DESIGN.md 앞머리 panel · card · diagram · table · chart 토큰에서만 온다.
+// 간격 · 색 · 한도는 디자인 값(design/base.yaml)의 panel · card · diagram · table · chart에서만 온다.
 import { text, icon } from './common.js';
 import { layoutText, lineWidth } from '../text.js';
 import { valueTokens, valueWidth, valueUnit, labelParas } from './value.js';

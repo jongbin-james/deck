@@ -3,7 +3,7 @@
 // chart 패턴(data.js)이 chart.type으로 부른다 — 머리 줄(단위 · 출처 위첨자) · 오른쪽 칸(aside · note)은 차트와 같다.
 // 값은 deck.yaml의 chart 칸에서만 온다(사실 ID 연결 — check ⑥ · lint RS-02). 그린 값은 첫 도형의 plot에 남겨
 // layout.json → check 「도형 차트 값 = 스펙」이 대조한다. 배치 계산만 d3(DOM 없음), 그리는 일은 render.js.
-// 색 · 두께 · 여백은 DESIGN.md 앞머리 plot · chart · diagram · stroke 토큰에서만.
+// 색 · 두께 · 여백은 디자인 값(design/base.yaml)의 plot · chart · diagram · stroke에서만.
 import { hierarchy, treemap, treemapSquarify } from 'd3-hierarchy';
 import { sankey as d3Sankey, sankeyJustify } from 'd3-sankey';
 import { text } from './common.js';

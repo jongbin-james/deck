@@ -86,22 +86,23 @@ export function finalFiles(dir) {
   return fileItems(dir, ['pptx', 'pdf'].map((kind) => ({ kind, n: names.find((n) => n.toLowerCase().endsWith(`.${kind}`)) })).filter((x) => x.n).map((x) => ({ kind: x.kind, rel: `final/${x.n}` })));
 }
 
-/** 그 판의 장 그림 — 장 ID → 주소. 장 번호와 ID는 layout.json이 잇는다 */
+/** 그 판의 장 그림 — 장 ID → 주소. PowerPoint 그림(png)이 없으면 엔진이 그린 미리보기(preview). 장 번호와 ID는 layout.json이 잇는다 */
 function pngs(dir, version) {
-  const base = path.join(dir, '05_qa', version, 'png');
   const byNo = new Map();
-  try {
-    for (const n of fs.readdirSync(base)) {
-      const m = n.match(/^slide-0*(\d+)\.png$/);
-      if (m) byNo.set(Number(m[1]), n);
-    }
-  } catch {
-    return { byId: new Map(), byNo: new Map() };
-  }
-  const url = (n) => fileUrl(dir, `05_qa/${version}/png/${n}`, { v: mtime(path.join(base, n)) });
+  const kind = ['png', 'preview'].find((k) => {
+    try {
+      for (const n of fs.readdirSync(path.join(dir, '05_qa', version, k))) {
+        const m = n.match(/^slide-0*(\d+)\.(png|svg)$/);
+        if (m) byNo.set(Number(m[1]), n);
+      }
+    } catch {}
+    return byNo.size > 0;
+  });
+  if (!kind) return { byId: new Map(), byNo };
+  const url = (n) => fileUrl(dir, `05_qa/${version}/${kind}/${n}`, { v: mtime(path.join(dir, '05_qa', version, kind, n)) });
   const layout = jsonOf(path.join(dir, '04_out', version, 'layout.json'), null);
   const byId = new Map((layout?.slides || []).filter((s) => byNo.has(s.n)).map((s) => [s.id, url(byNo.get(s.n))]));
-  return { byId, byNo: new Map([...byNo].map(([k, n]) => [k, url(n)])) };
+  return { byId, byNo: new Map([...byNo].map(([k, n]) => [k, url(n)])), isPreview: kind === 'preview' };
 }
 
 // ── 목차 ──────────────────────────────────────────────
@@ -222,7 +223,7 @@ export function draftView(dir, { version = latestSnapshot(dir), question = '' } 
     };
   });
   return {
-    version, hash: gateHash(dir, '시안'), ...(prev ? { prev } : {}), slides,
+    version, hash: gateHash(dir, '시안'), ...(prev ? { prev } : {}), ...(img.isPreview ? { isPreview: true } : {}), slides,
     notes: extraLines(question),
     replies: replies(dir, ['draft', 'final']).items,
     ...(fileItems(dir, [{ kind: 'pptx', rel: `04_out/${version}/deck.pptx` }])[0] ? { pptx: fileItems(dir, [{ kind: 'pptx', rel: `04_out/${version}/deck.pptx` }])[0] } : {}),
@@ -334,7 +335,7 @@ export function pinsView(dir, states = new Map()) {
     .sort((a, b) => String(a.at).localeCompare(String(b.at)));
 }
 
-const WATCH = ['progress.json', 'brief.md', '01_research', '01_research/questions.md', '01_research/facts', '01_research/facts.yaml', '02_story/storyline.md', '03_spec/deck.yaml', '04_out', '04_out/work', '04_out/work/layout.json', '05_qa/work/png', '05_qa/feedback.jsonl', '05_qa/review', 'final', 'final/VERSION'];
+const WATCH = ['progress.json', 'brief.md', '01_research', '01_research/questions.md', '01_research/facts', '01_research/facts.yaml', '02_story/storyline.md', '03_spec/deck.yaml', '04_out', '04_out/work', '04_out/work/layout.json', '05_qa/work/png', '05_qa/work/preview', '05_qa/feedback.jsonl', '05_qa/review', 'final', 'final/VERSION'];
 /** 화면을 다시 그릴 만큼 바뀌었나 — 덱 폴더의 주요 파일 수정 시각만 본다 */
 export const fingerprint = (dir) => WATCH.map((f) => mtime(path.join(dir, f))).join();
 export const touchedAt = (dir) => Math.max(...WATCH.map((f) => mtime(path.join(dir, f))));

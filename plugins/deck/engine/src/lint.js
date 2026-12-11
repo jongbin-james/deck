@@ -6,7 +6,7 @@ import path from 'node:path';
 import * as yaml from 'js-yaml';
 import { loadTokens, readFrontmatter } from './tokens.js';
 import { makeGrid } from './grid.js';
-import { loadSpec } from './spec.js';
+import { commaSplits, loadSpec } from './spec.js';
 import { layoutText, factRefs, plainText } from './text.js';
 import { PATTERNS, slideCharts, slideTables } from './patterns/index.js';
 import { panelSignature, panelsTextOnly } from './patterns/panels.js';
@@ -17,7 +17,7 @@ import { chartFacts } from './charts.js';
 
 // ── 규칙 표(정본: `deck lint --rules`) ───────────────────
 export const RULES = [
-  { id: 'SPEC', on: 'deck.yaml', level: 'error', what: 'deck.yaml 스키마(패턴별 필수 칸·허용 칸)' },
+  { id: 'SPEC', on: 'deck.yaml', level: 'error', what: 'deck.yaml 스키마(패턴별 필수 칸·허용 칸) · 따옴표 없는 쉼표에서 잘린 글' },
   { id: 'CP-01', on: 'deck.yaml · storyline', level: 'error', what: '제목: 마침표 없음 · 2줄 이내(엔진 측정, 오류). 핵심구 체계(기본): 2줄이면 주의 · 종결 어미(~니다 · ~다)로 끝나면 주의. deck.titles: sentence: 부제가 있는데 2줄이면 주의 · 덱 안 종결 어미 섞임은 주의' },
   { id: 'CP-02', on: 'deck.yaml · storyline', level: 'error', what: '부제가 제목을 되풀이(어절 40% 넘게 겹침, 오류 — AT-17과 같은 검사) · 핵심구 체계에서 본문 장 부제 없음(주의)' },
   { id: 'CP-03', on: 'deck.yaml · storyline', level: 'error', what: '숫자 표기: 「74 %」처럼 %·배 앞 띄움(오류), 「3200억원」처럼 쉼표·「억 원」 띄어쓰기 빠짐(주의)' },
@@ -37,11 +37,11 @@ export const RULES = [
   { id: 'DS-40', on: 'deck.yaml', level: 'warn', what: '표만 있는 장(강조 행·강조 열·aside·takeaway 없음) · 글 · 목록 칸만 있는 panels(숫자 띠 없음) — 시각 중심 없음(AT-25)' },
   { id: 'DS-42', on: 'deck.yaml', level: 'warn', what: '글 문단(note)이 장당 2개 초과' },
   { id: 'AT-04', on: 'deck.yaml', level: 'warn', what: 'deck.accent가 브리프의 강조색과 다름(강조색은 착수 때 정함)' },
-  { id: 'AT-22', on: 'deck.yaml', level: 'error', what: 'DESIGN.md에 없는 서체' },
+  { id: 'AT-22', on: 'deck.yaml', level: 'error', what: '디자인 값(design/base.yaml)에 등록하지 않은 서체' },
   { id: 'DS-30', on: 'deck.yaml · storyline', level: 'error', what: '부제 줄 수가 한도를 넘음(제목 1줄이면 2줄, 2줄이면 1줄 — DS-12) · 머리(라벨·제목·부제)가 본문 시작선을 침범(엔진 측정)' },
   { id: 'RS-01', on: 'deck.yaml · storyline · facts', level: 'error', what: 'facts.yaml에 없는 사실 ID를 참조 · 사실에 출처 없음' },
   { id: 'RS-11', on: 'facts', level: 'error', what: '자료 집계(derived) 사실에 calc 또는 locator가 없음' },
-  { id: 'RS-02', on: 'deck.yaml', level: 'error', what: '차트 값 ≠ 연결한 사실의 값(네이티브 차트 · 도형 차트 모두)' },
+  { id: 'RS-02', on: 'deck.yaml', level: 'error', what: '차트 값 ≠ 연결한 사실의 값 — 사실 value가 목록이면 개수 · 순서 · 값이 모두 같아야 하고, 값 하나면 계열 안에 그 값이 있으면 된다. 단위도 사실 그대로(백만 원을 만 원으로 바꾸려면 사실부터)' },
   { id: 'SL-09', on: 'storyline', level: 'warn', what: '본문 장 수(표지 · 목차 · 간지 · 진술 · 맺음 · 출처 장 제외)가 brief.length(「내외」)와 20% 넘게 다름' },
   { id: 'DS-34', on: 'deck.yaml', level: 'error', what: 'deck.density가 브리프 density와 다름' },
   { id: 'DS-35', on: 'deck.yaml', level: 'warn', what: '출처 위첨자가 숫자 · 부호 · % 뒤, 숫자 · 한 글자 단위 앞, 낱말 가운데, 숫자 + 단위 뒤 문장 중간에 붙음(「6.7²⁻¹」 「18%⁵⁻²」 「PLT⁵⁻¹는」 「9일⁵⁻⁴ 만에」 — 표 칸 제외)' },
@@ -510,6 +510,7 @@ function lintFactsFile(file, add) {
   if (base === 'facts.yaml' || base === 'sources.yaml') {
     const deck = deckOf(file);
     const r = factsCheck(deck);
+    for (const e of commaSplits(fs.readFileSync(file, 'utf8'))) add('error', 'RS-01', path.relative(deck, file), e);
     for (const e of r.errors) add('error', 'RS-01', path.relative(deck, file), e);
     for (const w of r.warns) add('warn', 'RS-01', path.relative(deck, file), w);
     return;
@@ -517,7 +518,9 @@ function lintFactsFile(file, add) {
   // 01_research/facts/Q1.yaml · sources/Q1.yaml — 그 파일 안만
   let list;
   try {
-    list = yaml.load(fs.readFileSync(file, 'utf8')) || [];
+    const text = fs.readFileSync(file, 'utf8');
+    list = yaml.load(text) || [];
+    for (const e of commaSplits(text)) add('error', 'RS-01', base, e);
   } catch (e) {
     add('error', 'RS-01', base, `YAML을 읽을 수 없습니다: ${e.message}`);
     return;
