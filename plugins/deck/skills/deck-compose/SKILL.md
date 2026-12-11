@@ -21,7 +21,7 @@ effort: high
 
 | 근거의 모양 | 패턴 | 세부 기준 |
 |---|---|---|
-| 핵심 숫자 1–4개 · 같은 층위 항목 2–4개 | `cards` | 숫자는 value + unit, 주인공 카드 하나 `highlight` |
+| 핵심 숫자 1–4개 · 같은 층위 항목 2–4개 | `cards` | 숫자는 value + unit, 제목이 짚는 주인공 카드가 있을 때만 `highlight`(나열이면 비움 — DS-01) |
 | 지금과 바꾼 뒤 · A안과 B안(같은 지표로) | `compare` | 바꾼 쪽 칸 `highlight: true` |
 | 여러 곳이 하나로(통합 · 집중 · 이전) | `merge` | 결과 카드에 숫자 |
 | 날짜 위에 놓이는 일정 | `timeline` | 기간은 `spans` |

@@ -30,9 +30,10 @@ export const RULES = [
   { id: 'AT-16', on: 'deck.yaml', level: 'warn', what: '본문 장의 숫자인데 그 장에 사실 참조가 없음' },
   { id: 'AT-18', on: 'deck.yaml · storyline', level: 'error', what: '템플릿 기호: 「A · B · C」 메타 줄, 「→」' },
   { id: 'AT-24', on: 'deck.yaml', level: 'warn', what: '같은 패턴이 4장 이상 연속(3장 초과) · panels는 같은 배치 서명(layout + 칸 구성 요소)이 3장 연속' },
-  { id: 'AT-26', on: 'deck.yaml', level: 'warn', what: '본문 장 8장 이상인 덱에서 같은 뼈대(패턴 · 숫자 띠 · 강조 · 아래 칸)가 본문 장의 25% 초과 · 핵심 문장 띠(takeaway)가 본문 장의 30% 초과' },
+  { id: 'AT-26', on: 'deck.yaml', level: 'warn', what: '본문 장 8장 이상인 덱에서 같은 뼈대(패턴 · 숫자 띠 · 아래 칸)가 본문 장의 25% 초과 · 핵심 문장 띠(takeaway)가 본문 장의 30% 초과' },
   { id: 'DS-45', on: 'deck.yaml', level: 'warn', what: '숫자 띠(kpis)가 4장 이상 연속(패턴이 달라도) · 띠 값이 단계 수(단위 「단계」)나 연도(19xx · 20xx와 단위 「년」)' },
   { id: 'DV-13', on: 'deck.yaml', level: 'error', what: '카드·도식 아이콘: Lucide에 없는 이름 · 일부 항목에만 · 항목끼리 같은 아이콘' },
+  { id: 'DS-01', on: 'deck.yaml', level: 'warn', what: '이유 없는 강조 — 카드 · 흐름 · 계단 · 타임라인 · 비교 · 칸 배치에서 강조한 항목을 제목(가리키지 않으면 부제)이 다른 항목보다 더 가리키지 않음(같은 층위 나열에 한 항목만 강조)' },
   { id: 'DS-40', on: 'deck.yaml', level: 'warn', what: '표만 있는 장(강조 행·강조 열·aside·takeaway 없음) · 글 · 목록 칸만 있는 panels(숫자 띠 없음) — 시각 중심 없음(AT-25)' },
   { id: 'DS-42', on: 'deck.yaml', level: 'warn', what: '글 문단(note)이 장당 2개 초과' },
   { id: 'AT-04', on: 'deck.yaml', level: 'warn', what: 'deck.accent가 브리프의 강조색과 다름(강조색은 착수 때 정함)' },
@@ -276,6 +277,8 @@ function lintSpec(file, add) {
     for (const [k, steps] of [['flow.steps', s.flow?.steps], ['cycle.steps', s.cycle?.steps], ['cards.items', s.cards?.items], ['points', s.points], ...(pat?.iconGroups?.(s) || [])]) {
       if (steps) for (const msg of checkStepIcons(steps).problems) add('error', 'DV-13', at(k), msg);
     }
+    // 이유 없는 강조(DS-01) — 같은 층위를 늘어놓은 항목 가운데 하나만 강조했는데 제목 · 부제가 그 항목을 짚지 않음(2026-12-11 사용자 피드백)
+    for (const r of reasonlessHighlights(s)) add('warn', 'DS-01', at(r.at), `강조한 항목 「${r.label}」 — 제목 · 부제가 다른 항목보다 더 가리키지 않습니다. 같은 층위를 나열한 장이면 강조를 빼고(highlight 지움), 하나를 짚을 이유가 있으면 제목이나 부제에 그 항목을 씁니다`);
     // 시각 중심(DS-40) · 글 문단 수(DS-42)
     if (s.pattern === 'table' && s.table) {
       const lifted = s.aside || s.takeaway || s.kpis || (s.table.columns || []).some((c) => c.highlight) || (s.table.rows || []).some((r) => r && !Array.isArray(r) && r.strong);
@@ -308,13 +311,12 @@ function lintSpec(file, add) {
     const sig = (s) => [
       s.pattern === 'panels' && s.panels ? `panels(${panelSignature(s)})` : s.pattern,
       s.kpis ? '숫자 띠' : '',
-      /"highlight":(true|\d|")/.test(JSON.stringify(s)) ? '강조' : '',
       s.takeaway ? '핵심 문장 띠' : s.points ? '요점 상자' : '',
     ].filter(Boolean).join(' + ');
     const count = new Map();
     for (const s of body) count.set(sig(s), [...(count.get(sig(s)) || []), s.id]);
     const [top, ids] = [...count].sort((p, q) => q[1].length - p[1].length)[0];
-    if (ids.length / body.length > SKELETON.maxShare) add('warn', 'AT-26', ids[0], `같은 뼈대(${top})가 본문 ${body.length}장 중 ${ids.length}장(${Math.round((ids.length / body.length) * 100)}%) — ${Math.round(SKELETON.maxShare * 100)}% 이하로 패턴 · 강조 · 아래 칸을 섞습니다(${ids.slice(0, 6).join(', ')}${ids.length > 6 ? ' …' : ''})`);
+    if (ids.length / body.length > SKELETON.maxShare) add('warn', 'AT-26', ids[0], `같은 뼈대(${top})가 본문 ${body.length}장 중 ${ids.length}장(${Math.round((ids.length / body.length) * 100)}%) — ${Math.round(SKELETON.maxShare * 100)}% 이하로 패턴 · 칸 구성 · 아래 칸을 섞습니다(강조는 섞는 수단이 아닙니다 — DS-01)(${ids.slice(0, 6).join(', ')}${ids.length > 6 ? ' …' : ''})`);
     const band = body.filter((s) => s.takeaway);
     if (band.length / body.length > SKELETON.maxBand) add('warn', 'AT-26', band[0].id, `핵심 문장 띠가 본문 ${body.length}장 중 ${band.length}장(${Math.round((band.length / body.length) * 100)}%) — 결론 · 요청 · 조건이 있는 장에만, ${Math.round(SKELETON.maxBand * 100)}% 이하로. 빈칸은 정보로 채웁니다(DS-41)`);
   }
@@ -323,6 +325,78 @@ function lintSpec(file, add) {
     const by = [...kinds].map((k) => `${k}: ${[...endings].filter(([, v]) => v === k).map(([id]) => id).join(',')}`);
     add('warn', 'CP-01', 'titles', `제목 종결이 섞였습니다 — ${by.join(' / ')}`);
   }
+}
+
+// ── 이유 없는 강조(DS-01) ──────────────────────────────
+// 강조는 제목(가리키지 않으면 부제)이 그 항목 하나를 짚을 때만 — 단계 설명 · 기능 · 구성 요소 · 상태 종류 같은 나열은 같은 무게로 둔다.
+// 항목 이름의 낱말이 제목에 얼마나 나오는지를 견주어, 강조 항목이 다른 항목보다 뚜렷이 짚이지 않으면 주의한다(차트 강조 · 숫자 띠 · 목차 현재 챕터는 따로 본다).
+const HL_PARTICLE = /(으로|에서|과|와|의|을|를|은|는|이|가|로|에|도|만)$/;
+const HL_NOTE = /\[\^[^\]]*\]/g; // 각주 표시
+const HL_AFTER = /(후|뒤|이후|개선 후|도입 후|after|to-be|목표)\s*$/i; // 바꾼 뒤 · 목표 칸 — 전/후 짝에서 뒤쪽 강조는 이유가 있다
+const HL_BEFORE = /(전|이전|기존|현재|before|as-is)\s*$/i;
+const plainLabel = (v) => String(v ?? '').replace(HL_NOTE, '').replace(/\*\*/g, '').trim();
+function words(label) {
+  return plainLabel(label)
+    .split(/[\s()（）「」『』\[\],·:/]+/)
+    .map((w) => w.replace(/[.]$/, ''))
+    .map((w) => (w.length > 2 && HL_PARTICLE.test(w) ? w.replace(HL_PARTICLE, '') : w))
+    .filter((w) => w.length >= 2 || /^[A-Za-z0-9]$/.test(w));
+}
+// 낱말이 글에 있나 — 한글은 붙어 나와도(조사) 맞고, 영문 · 숫자는 앞뒤가 다른 영문 · 숫자 · 기호로 이어지지 않을 때만(「A」가 「A+」에 맞지 않게)
+function has(text, w) {
+  const t = plainLabel(text).toLowerCase();
+  const lw = w.toLowerCase();
+  if (/[가-힣]/.test(lw) && !/^[0-9]/.test(lw)) return t.replace(/\s+/g, '').includes(lw);
+  const esc = lw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(^|[^a-z0-9+%.,])${esc}(?![a-z0-9+])`).test(t);
+}
+const numberOf = (it) => {
+  const m = String(it?.value ?? '').replace(/[−–-]/g, '').match(/[0-9][0-9,]*(\.[0-9]+)?/);
+  return m ? m[0] : null;
+};
+// 항목이 글에서 짚였나: 그 항목의 숫자가 글에 있거나, 다른 항목에 없는 낱말이 다른 항목보다 많이 나오면
+function pointedIn(text, items, h) {
+  if (!text) return false;
+  const n = numberOf(items[h]);
+  if (n && new RegExp(`(^|[^0-9.,])${n.replace(/[.]/g, '\\.')}(?![0-9])`).test(plainLabel(text))) return true;
+  const ws = items.map((it) => words(it.name));
+  const own = (i) => ws[i].filter((w) => !ws.some((o, k) => k !== i && o.includes(w)));
+  const sc = ws.map((_, i) => own(i).filter((w) => has(text, w)).length);
+  return sc[h] > 0 && sc.every((v, i) => i === h || v < sc[h]);
+}
+export function reasonlessHighlights(s) {
+  const groups = [];
+  const idx = (h, list) => (typeof h === 'number' && list?.[h] ? h : null);
+  const item = (it) => ({ value: it?.value, name: [it?.value != null ? `${it.value}${it.unit || ''}` : '', it?.date ?? it?.year ?? '', it?.label ?? it?.name ?? it?.title ?? ''].filter((x) => x !== '').join(' ') });
+  const push = (at, list, h) => {
+    if (Array.isArray(list) && list.length >= 2 && h != null) groups.push({ at, items: list.map(item), h });
+  };
+  push('cards', s.cards?.items, idx(s.cards?.highlight, s.cards?.items));
+  push('flow', s.flow?.steps, idx(s.flow?.highlight, s.flow?.steps));
+  push('steps', s.steps?.items, idx(s.steps?.highlight, s.steps?.items));
+  push('timeline', s.timeline?.items, idx(s.timeline?.highlight, s.timeline?.items));
+  if (Array.isArray(s.compare?.columns)) {
+    const h = s.compare.columns.findIndex((c) => c?.highlight === true);
+    push('compare', s.compare.columns, h >= 0 ? h : null);
+  }
+  const cells = s.panels?.cells;
+  if (Array.isArray(cells)) {
+    const titled = cells.filter((c) => c?.title); // 이름 없는 칸(그림 · 글만)은 견줄 항목이 아니다
+    const h = titled.findIndex((c) => c.highlight === true);
+    push('panels', titled.map((c) => ({ label: c.title })), h >= 0 ? h : null);
+    cells.forEach((c, i) => {
+      push(`panels.cells[${i}].cards`, c?.cards?.items, idx(c?.cards?.highlight, c?.cards?.items));
+      push(`panels.cells[${i}].flow`, c?.flow?.steps, idx(c?.flow?.highlight, c?.flow?.steps));
+    });
+  }
+  const out = [];
+  for (const g of groups) {
+    const names = g.items.map((it) => plainLabel(it.name));
+    const after = HL_AFTER.test(names[g.h].split(/[,(]/)[0]) && names.some((n, i) => i !== g.h && HL_BEFORE.test(n.split(/[,(]/)[0]));
+    if (after) continue;
+    if (!pointedIn(s.title, g.items, g.h) && !pointedIn(s.lead ?? s.subtitle, g.items, g.h)) out.push({ at: g.at, label: names[g.h] });
+  }
+  return out;
 }
 
 /** storyline.md: ### sNN 블록의 「- 제목:」「- 부제:」「- 근거:」 */

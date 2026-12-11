@@ -27,6 +27,7 @@ import { autoAllow, describe, splitHint, inside } from './allow.js';
 import { studioHome, connFile, inboxFile } from './conn.js';
 import { deckCard, deckDetail, deckDirs, draftView, finalView, fingerprint, pinsView, storyView, titleOf } from './view.js';
 import { draftAnswer, finalAnswer, pinMessage, storyAnswer, writeReview } from './review.js';
+import { GUIDE_DIR, GUIDE_SLUG, guideCard, guideDetail, guideFile, guideFinal, loadGuide } from './guide.js';
 
 /** 화면 파일 — 배포판은 DECK_STUDIO_HTML로 다른 경로를 줄 수 있다 */
 export const STUDIO_HTML = process.env.DECK_STUDIO_HTML || path.join(ROOT, 'studio-ui', 'dist', 'studio.html');
@@ -65,7 +66,7 @@ export function buildStamp(html = STUDIO_HTML) {
  * 서버를 연다. opts: project · decksDir · port · token · hookToken · html · open(주소를 여는 함수, null이면 안 엶) · probe(PowerPoint 폴더에 써 보는 함수 — 끝날 때까지 기다림, null이면 안 해 봄) · wait(시험용 시간 값)
  * 반환: { url, port, token, hookToken, close() }
  */
-export function startStudio({ project, decksDir = path.join(project, 'decks'), port = 0, token = crypto.randomBytes(16).toString('hex'), hookToken = crypto.randomBytes(16).toString('hex'), html = STUDIO_HTML, maxBytes = MAX_BYTES, open = openDefault, onExit, probe = null, wait = {} } = {}) {
+export function startStudio({ project, decksDir = path.join(project, 'decks'), port = 0, token = crypto.randomBytes(16).toString('hex'), hookToken = crypto.randomBytes(16).toString('hex'), html = STUDIO_HTML, maxBytes = MAX_BYTES, open = openDefault, onExit, probe = null, wait = {}, guideDir = GUIDE_DIR } = {}) {
   if (!fs.existsSync(html)) throw new Error(`작업 화면 파일이 없습니다: ${html} — studio-ui에서 npm run build`);
   const T = { tab: 30000, poll: 15000, probe: 1500, idle: 10 * 60000, tick: 2000, settle: 2000, lease: 30000, ...wait }; // lease: 훅이 받았다고 알릴 때까지 — 넘기면 다시 줄로
   const page = fs.readFileSync(html);
@@ -167,6 +168,7 @@ export function startStudio({ project, decksDir = path.join(project, 'decks'), p
     return !!b && b.pid !== w?.pid;
   };
   const deckBySlug = (slug) => {
+    if (slug === GUIDE_SLUG) throw fail(400, '사용법 덱은 보기 전용입니다');
     const dir = path.join(decksDir, path.basename(String(slug || '')));
     if (!slug || !fs.existsSync(path.join(dir, 'progress.json'))) throw fail(404, '없는 덱입니다');
     return dir;
@@ -439,6 +441,8 @@ export function startStudio({ project, decksDir = path.join(project, 'decks'), p
       const card = deckCard(d, { isCurrent: d === dir, needsYou: d === dir ? needs(req) : '', working: w?.status === 'working' });
       return heldByOther(w, path.basename(d)) ? { ...card, owner: 'other' } : card;
     });
+    const guide = loadGuide(guideDir); // 사용법 덱 — 화면이 맨 아래에 둔다
+    if (guide) decks.push(guideCard(guide));
     const open = dir && !isLegacy(load(dir)) ? openStage(load(dir)) : null;
     const listen = w ? listening(w) : 'ended';
     return {
@@ -1089,8 +1093,8 @@ export function startStudio({ project, decksDir = path.join(project, 'decks'), p
   };
   const sendFile = (res, u) => {
     const rel = u.searchParams.get('p') || '';
-    const f = path.join(decksDir, rel);
-    if (!FILE_OK.test(rel) || rel.includes('..') || !fs.existsSync(f) || !inside(decksDir, f) || !fs.statSync(f).isFile()) return send(res, 404, { error: '없는 파일입니다' });
+    const f = rel.startsWith(`${GUIDE_SLUG}/`) ? guideFile(loadGuide(guideDir), rel) || '' : path.join(decksDir, rel);
+    if (rel.startsWith(`${GUIDE_SLUG}/`) ? !f : !FILE_OK.test(rel) || rel.includes('..') || !fs.existsSync(f) || !inside(decksDir, f) || !fs.statSync(f).isFile()) return send(res, 404, { error: '없는 파일입니다' });
     const name = u.searchParams.get('name');
     const st = fs.statSync(f);
     res.writeHead(200, {
@@ -1174,6 +1178,10 @@ export function startStudio({ project, decksDir = path.join(project, 'decks'), p
         if (u.pathname === '/api/file') return sendFile(res, u);
         if (u.pathname === '/api/stage') {
           const slug = u.searchParams.get('slug');
+          if (slug === GUIDE_SLUG) {
+            const g = loadGuide(guideDir);
+            return g && u.searchParams.get('key') === 'final' ? send(res, 200, { deck: guideDetail(g), final: guideFinal(g) }) : send(res, 404, { error: '없는 주소' });
+          }
           const dir = slug ? deckBySlug(slug) : current(w); // 보기만 — 창의 덱을 바꾸지 않는다
           const key = u.searchParams.get('key');
           if (dir && key === 'final' && finalView(dir)) return send(res, 200, { deck: deckDetail(dir), final: finalView(dir, { received: true }) });

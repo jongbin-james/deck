@@ -651,6 +651,18 @@ export const panels = {
       const blank = near - ends.get(c);
       const limit = Math.max(c.box.h * PP['empty-ratio'], PP['empty-cell-min']);
       if (blank > limit) ctx.issue('warn', c.cid, `칸 ${c.i + 1}(${c.kind}) 아래가 옆 칸보다 ${blank.toFixed(0)}pt 일찍 끝나 비었습니다(기준 ${limit.toFixed(0)}pt) — 행 · 항목 · 숫자 카드를 더해 채우거나, 배치를 바꿔 길이를 맞춥니다(짧은 표 + 긴 차트는 위아래 layout: 1+1, 또는 span)`, 'DS-41');
+      // 다 보이게(contain) 놓은 그림은 작은 차이도 끝선 어긋남으로 보인다(DS-50 — image.edge-gap · edge-ratio). 칸을 채우는 cover는 해당 없음
+      const im = c.kind === 'image' && c.part.find((el) => el.kind === 'image' && !el.crop);
+      if (im) {
+        const IM = tokens.fm.image || {};
+        const over = (gap, len) => gap > (IM['edge-gap'] ?? Infinity) && gap > len * (IM['edge-ratio'] ?? 1);
+        const side = c.box.w - im.w;
+        const short = [
+          ...(blank <= limit && over(blank, im.h) ? [`아래 끝이 옆 칸보다 ${blank.toFixed(0)}pt`] : []),
+          ...(over(side, c.box.w) ? [`폭이 칸보다 ${side.toFixed(0)}pt`] : []),
+        ];
+        if (short.length) ctx.issue('warn', c.cid, `칸 ${c.i + 1} 그림의 ${short.join(' · ')} 짧아 끝선이 어긋납니다 — 칸 폭 · 높이 비율(span · split · heights)을 그림 비율에 맞추거나, 그림을 칸 비율로 다시 만들거나, 잘라도 되면 fit: cover`, 'DS-50');
+      }
     }
     // 줄의 모든 칸 아래가 크게 비면 주의(panel.empty-ratio · empty-min) — 칸 높이(heights)를 줄이거나 내용을 채운다
     const rowsUsed = new Map();

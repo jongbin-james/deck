@@ -1,6 +1,6 @@
 // 구조 도식: hierarchy(위계) · hub(허브) · stack(층 · 피라미드) · steps(계단) · swot(네 칸 분석) — DESIGN.md §6.
 // 규칙: 노드 7개 이하(DV-10) · 연결선은 한 종류(diagram.line · stroke.rule — 구조를 잇는 선이라 화살표 없음) ·
-// 라운드 radius.node(DV-11) · 노드는 보조 면 채움, 테두리 없음 · 강조 노드 하나만 강조색 면 + on-accent 글자(DV-12) ·
+// 라운드 radius.node(DV-11) · 노드는 흰 면 채움(diagram.node-fill), 테두리 없음 · 강조 노드 하나만 강조색 면 + on-accent 글자(DV-12) ·
 // 아이콘은 선택(DV-13 — 쓰면 그 묶음 모두에). 배치 계산: 위계는 d3-hierarchy tree(DOM 없음, 버전 고정), 나머지는 격자 계산.
 // 그리는 일은 render.js. 색 · 두께 · 여백은 DESIGN.md 앞머리 diagram · stroke · radius · grid · spacing 토큰에서만.
 import { hierarchy as d3Hierarchy, tree as d3Tree } from 'd3-hierarchy';
@@ -326,8 +326,8 @@ export const stack = {
 export const steps = {
   name: 'steps',
   chrome: true,
-  summary: '계단: 단계를 밟아 올라간다(성숙도 · 성장 단계). 왼쪽 아래 → 오른쪽 위, 강조 단계 하나',
-  budget: ['items: 3–5개, 낮은 단계 → 높은 단계', 'label: 10자 안팎 · desc: 3줄 이내', 'highlight: 강조 단계 번호(0부터) — 보통 목표 단계', 'icon: 선택 — 쓰면 모든 단계에, 단계마다 다르게(DV-13)'],
+  summary: '계단: 단계를 밟아 올라간다(성숙도 · 성장 단계). 왼쪽 아래 → 오른쪽 위, 강조 단계는 제목이 짚을 때 하나',
+  budget: ['items: 3–5개, 낮은 단계 → 높은 단계', 'label: 10자 안팎 · desc: 3줄 이내', 'highlight: 강조 단계 번호(0부터) — 제목이 짚는 목표 단계가 있을 때만(DS-01)', 'icon: 선택 — 쓰면 모든 단계에, 단계마다 다르게(DV-13)'],
   schema: {
     required: ['steps'],
     properties: {

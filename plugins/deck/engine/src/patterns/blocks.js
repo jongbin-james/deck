@@ -221,12 +221,12 @@ export function asideCards(ctx, s, box, maxBottom) {
 export const cards = {
   name: 'cards',
   chrome: true,
-  summary: '카드 2–4개: 같은 층위 항목을 나란히 — 큰 숫자(value·unit) · 이름 · 설명 · 상태. 주인공 카드 하나는 강조색 면',
+  summary: '카드 2–4개: 같은 층위 항목을 나란히 — 큰 숫자(value·unit) · 이름 · 설명 · 상태. 제목이 짚는 주인공 카드가 있으면 그 하나만 강조색 면',
   budget: [
     'items: 2–4개(AT-09) · columns: 2를 주면 4개를 2×2로',
     'value: 짧은 숫자(「17」「0.06」「1,250」) + unit(「시」「%」「건」「만 원」) — 카드 3개 이하 · 숫자 띠 없는 장은 cover 크기(숫자가 주인공), 그 밖은 title 크기(DS-18). quiet: true면 맥락 숫자로 옅게',
     'label: 1줄 · desc: 2줄 이내 · status: 1줄(기본 잉크 · tone: accent는 주인공 카드만 | muted)',
-    'highlight: 주인공 카드 번호(0부터) — 제목이 말하는 그 값. 강조색 면은 장당 하나(DS-01)',
+    'highlight: 주인공 카드 번호(0부터) — 제목이 말하는 그 값. 강조색 면은 장당 하나 · 같은 층위 나열이면 비움(DS-01)',
     'icon: 선택, Lucide — 쓰면 모든 카드에, 카드마다 다르게(DV-13)',
     'note: 선택 1–2문단(카드 아래) — 조건 · 약속이면 points, 결론 · 요청 한 문장이면 takeaway',
   ],
@@ -288,7 +288,7 @@ export const compare = {
   budget: [
     'rows: 행 이름 2–5개(1–2줄)',
     'columns: 2–3칸, 칸마다 label 1줄 + values(행 수와 같게, 값마다 1줄 — title 크기)',
-    'highlight: true는 한 칸만(보통 마지막 칸)',
+    'highlight: true는 한 칸만(보통 마지막 칸) — 제목이 그 칸을 짚을 때만(DS-01)',
     'note: 선택 1–2문단(아래) — 조건 · 약속이면 points, 결론 · 요청 한 문장이면 takeaway',
   ],
   schema: {
@@ -362,10 +362,10 @@ export const compare = {
 export const timeline = {
   name: 'timeline',
   chrome: true,
-  summary: '타임라인: 가로 기준선 위 날짜 점(3–7개)과 그 아래 설명 카드. 강조 날짜 하나(옅은 강조 면), 기간은 옅은 강조 띠(spans)',
+  summary: '타임라인: 가로 기준선 위 날짜 점(3–7개)과 그 아래 설명 카드. 강조 날짜는 제목이 짚을 때 하나(옅은 강조 면), 기간은 옅은 강조 띠(spans)',
   budget: [
     'items: 3–7개 · date 8자 안팎(lead 크기) · label 1줄 · desc 2줄 이내',
-    'highlight: 강조 날짜 번호(0부터)',
+    'highlight: 강조 날짜 번호(0부터) — 제목이 그 날짜를 짚을 때만(DS-01)',
     'spans: 선택 1–3개 { from, to(포함), label } — 기간(예: 시범 운영 3개월)',
     'note: 선택 1–2문단(아래) — 조건 · 약속이면 points, 결론 · 요청 한 문장이면 takeaway',
   ],
