@@ -156,3 +156,12 @@ export function describe(tool, input = {}, project = '') {
   if (tool === 'WebFetch') return { title: '웹 페이지를 열려고 합니다', detail: String(input.url || '') };
   return { title: `다른 도구를 쓰려고 합니다(${tool})`, detail: cut(JSON.stringify(input, null, 1), 1500) };
 }
+
+// ── 브라우저 도구 — Claude가 작업 화면을 사용자 대신 누르지 못하게 ──
+const BROWSER_TOOL = /^mcp__.*(?:browser|chrome|playwright|puppeteer)/i;
+const LOOKS = /(?:^|_)(?:screenshot|snapshot|read|get|find|list|context|console|network|navigate|preview|tabs|wait|close|resize|select_browser|switch_browser)[a-z_]*$/i;
+const LOOK_ACTIONS = /^(?:screenshot|zoom|scroll|scroll_to|wait|hover)$/;
+/** 브라우저 도구가 화면을 누르거나 쓰는가 — 모르는 도구는 누르는 것으로 본다 */
+export const pressesPage = (tool, input = {}) => BROWSER_TOOL.test(tool || '') && !(input.action ? LOOK_ACTIONS.test(input.action) : LOOKS.test(String(tool).split('__').pop()));
+/** 도구 입력에 이 작업 화면의 주소가 들어 있는가 */
+export const aimsAtStudio = (tool, input, port) => BROWSER_TOOL.test(tool || '') && new RegExp(`(?:127\\.0\\.0\\.1|localhost|\\[::1\\]):${Number(port)}(?!\\d)`, 'i').test(JSON.stringify(input || {}));

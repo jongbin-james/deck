@@ -1,5 +1,5 @@
 // deck studio — 작업 화면을 띄우거나(없을 때) 이어받는다(있을 때). 서버는 터미널 세션과 따로 살아 있는 프로세스다:
-// Bash 명령이 끝나도, 세션이 죽어도 남아서 만든 파일을 받을 수 있고, 보는 탭도 세션도 없으면 10분 뒤 스스로 끝난다.
+// Bash 명령이 끝나도, 세션이 죽어도 남아서 만든 파일을 받을 수 있고, 보는 탭도 세션도 없으면 10분, 켜 두기만 하고 쓰지 않으면 4시간 뒤 스스로 끝난다.
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -10,7 +10,7 @@ const CLI = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'cli.j
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const DAY = 24 * 60 * 60 * 1000;
 
-/** 서버 프로세스 본체(--serve). 지난 주소를 그대로 쓰면 열려 있던 탭이 새로 고침 없이 다시 붙는다 */
+/** 서버 프로세스 본체(--serve). 지난 포트와 쿠키 값을 그대로 쓰면 열려 있던 탭이 새로 고침 없이 다시 붙는다 */
 export async function serve(project) {
   const { startStudio } = await import('./server.js');
   const prev = readConn(project);
@@ -82,7 +82,7 @@ export async function launch(project, { open = true, env = process.env, defaults
     const { openBrowser } = await import('../intake.js');
     openBrowser(r.url);
   }
-  return { ok: true, url: r.url, reused };
+  return { ok: true, url: r.link, reused };
 }
 
 export async function stop(project) {

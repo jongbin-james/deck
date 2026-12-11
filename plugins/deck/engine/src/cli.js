@@ -376,7 +376,7 @@ const COMMANDS = {
       console.log('  같은 질문을 터미널 선택 창으로 묻고 진행합니다(start 스킬 「화면 없이」)');
       return 1;
     }
-    console.log(`작업 화면: ${r.url}`);
+    console.log(`작업 화면: ${r.url} (한 번만 열리는 주소)`);
     console.log(`  ${flags['no-open'] ? '위 주소를 브라우저에서 여세요' : r.reused ? '켜져 있던 화면을 이어받아 새 탭으로 열었습니다' : '브라우저에 열었습니다'}. 이제부터 AskUserQuestion 질문은 이 화면에 뜨고 답도 거기서 옵니다`);
     console.log('  다음: header 「시작」으로 한 번 묻습니다');
     return 0;

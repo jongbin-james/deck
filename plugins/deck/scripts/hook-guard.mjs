@@ -8,6 +8,7 @@
 // - engine/vendor/ — 공식 pptx 스킬 벤더 파일(수정 없이 사용, SOURCE.md)
 // - 00_inbox/ — 사용자가 준 원본. 있는 파일은 고치지 않는다(새 파일 추가는 됨)
 // - 셸 — 위 파일을 리다이렉트 · sed -i · tee · rm · mv · cp(PowerShell은 Remove-Item · Set-Content · Out-File)로 건드리는 명령, decks/를 지우는 명령
+// - 셸로 작업 화면에 들어가거나 답을 보내는 명령(/go/<코드> · /api/answer …) — 사용자가 답하는 자리다
 // exit 2로 사유를 돌려보내면 그 호출은 실행되지 않는다.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -19,6 +20,8 @@ const SHELL_WRITE = new RegExp(String.raw`>{1,2}\s*["']?\S*` + GUARDED + String.
 const DELETERS = ['r' + 'm', 'r' + 'mdir', 'Remove-Item'].join('|');
 const SHELL_DELETE_DECKS = new RegExp(String.raw`\b(?:` + DELETERS + String.raw`)\b[^|;&\n]*(?:^|[\s"'/\\])decks(?:[/\\]|\b)`);
 
+const SHELL_ANSWERS = /(?:127\.0\.0\.1|localhost|\[::1\]):\d+\/(?:go\/|api\/(?:answer|received|chat|pin|permission|new)\b)/i;
+
 function main() {
   const payload = readPayload();
   if (!payload) return;
@@ -28,6 +31,7 @@ function main() {
     const cmd = ti.command || '';
     if (SHELL_WRITE.test(cmd)) return deny('진행 상태·피드백 원장·엔진 산출물·벤더 파일은 셸로 고치지 않습니다. deck done|reopen|wait|note|feedback, 또는 deck.yaml 수정 후 deck render를 쓰세요.');
     if (SHELL_DELETE_DECKS.test(cmd)) return deny('decks/ 아래를 지우는 명령은 되돌릴 수 없어 막습니다. 사용자에게 무엇을 왜 지울지 확인받고, 사용자가 직접 실행하게 하세요.');
+    if (SHELL_ANSWERS.test(cmd)) return deny('작업 화면은 사용자가 답하는 자리라 셸로 열거나 답을 보내지 않습니다. 물을 것은 AskUserQuestion으로 물으세요.');
     return;
   }
   const raw = ti.file_path || ti.notebook_path || '';

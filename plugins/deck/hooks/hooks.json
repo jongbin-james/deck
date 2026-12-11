@@ -7,6 +7,7 @@
     "PreToolUse": [
       { "matcher": "Write|Edit|MultiEdit|NotebookEdit|Bash|PowerShell", "hooks": [ { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hook-guard.mjs"] } ] },
       { "matcher": "WebSearch|WebFetch", "hooks": [ { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hook-secret.mjs"] } ] },
+      { "matcher": "mcp__.*([Bb]rowser|[Cc]hrome|[Pp]laywright|[Pp]uppeteer).*", "hooks": [ { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hook-studio.mjs", "hands"], "timeout": 10 } ] },
       { "matcher": "AskUserQuestion", "hooks": [ { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hook-studio.mjs", "ask"], "timeout": 86400, "statusMessage": "브라우저에서 답해 주세요" } ] },
       { "matcher": "Agent", "hooks": [ { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hook-depth.mjs", "--plugin"], "timeout": 10 } ] }
     ],

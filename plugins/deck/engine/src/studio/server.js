@@ -8,22 +8,22 @@
 //       멈추려 할 때(stop) · 쉬는 중이면 깨워서(wake: Stop asyncRewake 대기자). 훅이 받았다고 알리기(/hook/ack) 전에는 다시 줄로 돌아간다.
 //       잃는 것보다 두 번 가는 쪽을 택하고, 같은 번호는 Claude가 건너뛴다.
 //       Claude의 말은 기록 파일(transcript)을 이어 읽어 비춘다 — 턴의 마지막 말 · 대화에 대한 첫 답 · 질문 앞의 말은 말풍선, 나머지는 접힌 진행 글.
-// 보안: 127.0.0.1에만 연다. 화면은 주소의 토큰(?t=), 훅은 다른 토큰(x-deck-hook)이 맞아야 하고, Host가 다르면 거절(DNS 재바인딩 방어),
-// 화면의 POST는 같은 Origin일 때만. 파일은 decks/ 안 실제 경로의 장 그림 · 판 · 최종본만 내준다. progress.json은 쓰지 않는다(새 덱 만들기만 init으로).
+// 보안: 127.0.0.1에만 연다. 화면은 한 번 쓰면 버려지는 코드(/go/<코드>)로 들어와 쿠키를 받고, 주소에는 창 이름(/w/<창>)만 남는다. 훅은 다른 토큰(x-deck-hook)을 쓴다.
+// Host가 다르면 거절(DNS 재바인딩 방어), 화면의 POST는 같은 Origin일 때만, 읽기는 다른 사이트 · 다른 포트의 페이지가 부르면 거절(쿠키는 포트를 가리지 않는다). 파일은 decks/ 안 실제 경로의 장 그림 · 판 · 최종본만 내준다. progress.json은 쓰지 않는다(새 덱 만들기만 init으로).
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { Readable, Transform } from 'node:stream';
-import { ROOT } from '../tokens.js';
+import { IS_PLUGIN, ROOT } from '../tokens.js';
 import { MAX_BYTES, SCHEMA_PATH, applyIntake, logoProblem, openBrowser as openDefault, safeName, uniquePath, validateFields } from '../intake.js';
 import { guessType, intakeNotes } from '../intake-rules.js';
 import { feedbackItems, gateHash, init, isLegacy, latestSnapshot, load, openStage, researchOf } from '../progress.js';
 import { lintFile } from '../lint.js';
 import { storyBlocks, applyStory } from '../story-apply.js';
 import { alivePid, bindSession, holderOf, readBinding } from '../sessions.js';
-import { autoAllow, describe, splitHint, inside } from './allow.js';
+import { autoAllow, describe, splitHint, inside, pressesPage } from './allow.js';
 import { studioHome, connFile, inboxFile } from './conn.js';
 import { deckCard, deckDetail, deckDirs, draftView, finalView, fingerprint, pinsView, storyView, titleOf } from './view.js';
 import { draftAnswer, finalAnswer, pinMessage, storyAnswer, writeReview } from './review.js';
@@ -42,11 +42,19 @@ const HOW = {
   stop: '마치기 전에 처리합니다 — 답을 쓰고, 확인받을 것이 있으면 AskUserQuestion으로 묻습니다.',
   wake: '처리하고 답을 씁니다 — 확인받을 것이 있으면 AskUserQuestion으로 묻습니다.',
 };
+/** 확인을 기다리는 동안 Claude 창에 직접 친 말 — Claude Code는 하던 도구가 끝나야 그 말을 전하므로 질문을 접어 준다 */
+const TYPED = `사용자가 이 확인을 기다리는 동안 Claude 창에 직접 말을 썼습니다. 바로 이어서 오는 그 말에 ${HOW.deny}`;
 const FILE_OK = /^[^/]+\/(05_qa\/(work|v\d+)\/(png\/slide-\d+\.png|preview\/slide-\d+\.svg)|04_out\/v\d+\/deck\.(pptx|pdf)|final\/[^/]+\.(pptx|pdf))$/;
 const TYPES = { '.png': 'image/png', '.svg': 'image/svg+xml', '.pdf': 'application/pdf', '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation' };
 const ASKED_IN_TERMINAL = '답을 기다리는 질문이 Claude 창에 있습니다';
 const FAILURE = { rate_limit: '사용량 한도에 닿았습니다. 한도가 풀린 뒤 이어 주세요.', authentication_failed: '로그인이 풀렸습니다. Claude에서 /login을 입력해 주세요.', billing_error: '결제 정보에 문제가 있습니다.', server_error: 'Claude 서버가 응답하지 않습니다.', max_output_tokens: '한 번에 쓸 수 있는 길이를 넘었습니다.' };
 const MAX_TAIL = 4 * 1024 * 1024; // 기록 파일을 한 번에 읽는 상한
+
+const START = IS_PLUGIN ? '/deck:start' : '/start';
+/** 쿠키도 쓸 수 있는 코드도 없이 왔을 때 — 화면 파일 없이 이 한 장만 */
+const NO_PASS = `<!DOCTYPE html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>작업 화면</title>
+<style>body{font-family:Pretendard,-apple-system,"Malgun Gothic",sans-serif;display:grid;place-content:center;min-height:90vh;margin:0 24px;color:#18181b;line-height:1.6;word-break:keep-all}h1{font-size:20px;margin:0 0 8px}p{margin:0;color:#52525b}</style>
+<h1>이 주소로는 작업 화면을 열 수 없습니다</h1><p>주소는 한 번만 쓸 수 있습니다. 열려 있는 작업 화면 탭이 있으면 그 탭을 쓰세요.<br>없으면 Claude에서 ${START}를 입력해 주세요. 만들던 덱은 저장돼 있습니다.</p></html>`;
 
 const same = (a, b) => {
   const [x, y] = [Buffer.from(String(a ?? '')), Buffer.from(String(b ?? ''))];
@@ -68,7 +76,7 @@ export function buildStamp(html = STUDIO_HTML) {
  */
 export function startStudio({ project, decksDir = path.join(project, 'decks'), port = 0, token = crypto.randomBytes(16).toString('hex'), hookToken = crypto.randomBytes(16).toString('hex'), html = STUDIO_HTML, maxBytes = MAX_BYTES, open = openDefault, onExit, probe = null, fonts = null, wait = {}, guideDir = GUIDE_DIR } = {}) {
   if (!fs.existsSync(html)) throw new Error(`작업 화면 파일이 없습니다: ${html} — studio-ui에서 npm run build`);
-  const T = { tab: 30000, poll: 15000, probe: 1500, idle: 10 * 60000, tick: 2000, settle: 2000, lease: 30000, fonts: 10000, ...wait }; // lease: 훅이 받았다고 알릴 때까지 — 넘기면 다시 줄로
+  const T = { tab: 30000, poll: 15000, probe: 1500, idle: 10 * 60000, rest: 4 * 60 * 60000, pass: 12 * 60 * 60000, hands: 120000, tick: 2000, settle: 2000, lease: 30000, fonts: 10000, ...wait }; // lease: 훅이 받았다고 알릴 때까지 — 넘기면 다시 줄로 · rest: 쓰는 사람도 Claude의 움직임도 없이 켜 두는 시간 · pass: 들어오는 주소의 수명 · hands: Claude가 브라우저를 움직인다고 보는 최대 시간
   const page = fs.readFileSync(html);
   const stamp = buildStamp(html);
   const schema = JSON.parse(fs.readFileSync(SCHEMA_PATH, 'utf8'));
@@ -80,6 +88,12 @@ export function startStudio({ project, decksDir = path.join(project, 'decks'), p
   const waiters = new Set();
   const W = new Map(); // 창 id → 창
   let quietSince = Date.now();
+  let restFor = 0; // 아무도 쓰지 않은 시간 — 컴퓨터가 잠든 사이는 세지 않는다(깨우자마자 닫히지 않게)
+  let lastTick = Date.now();
+  const touch = () => (restFor = 0);
+  /** 브라우저 도구로 화면을 누르는 중인 세션 → 언제까지. 그사이 들어온 답은 사용자 것인지 알 수 없어 받지 않는다 */
+  const hands = new Map();
+  const handsOn = () => [...hands.values()].some((until) => until > Date.now());
   let folder = ''; // PowerPoint 폴더 허용 — 사용자 하나에 하나라 창과 상관없다
 
   function readJson(f) {
@@ -110,7 +124,7 @@ export function startStudio({ project, decksDir = path.join(project, 'decks'), p
       id, pid, sessions: new Set(), session: null, transcript: null, tail: null, engaged: false, deck: '',
       requests: [], permissions: [], status: 'waiting', message: undefined, statusAt: Date.now(), nudged: false,
       startedAt: nowIso(), ended: false, defaults: {}, hinted: new Set(), lastTab: 0, print: '',
-      phase: 'busy', outbox: [], chat: [], pinStates: new Map(), waiter: null, attachedAt: Date.now(), replyNext: false, seen: new Set(), finals: new Set(),
+      phase: 'busy', typed: new Set(), outbox: [], chat: [], pinStates: new Map(), waiter: null, attachedAt: Date.now(), replyNext: false, seen: new Set(), finals: new Set(),
     };
     W.set(id, w);
     return w;
@@ -375,7 +389,7 @@ export function startStudio({ project, decksDir = path.join(project, 'decks'), p
     // 터미널에 직접 친 말 — 훅이 넣은 대화 말 · 명령 표시는 빼고
     if (o.type === 'user' && !o.isMeta && typeof o.message?.content === 'string') {
       const text = o.message.content.trim();
-      if (!text || text.startsWith('<') || text.includes(CHAT_HEAD)) return false;
+      if (!text || text.startsWith('<') || text.includes(CHAT_HEAD) || w.typed.delete(text)) return false; // typed: 훅으로 먼저 받은 말
       say(w, { role: 'me', text, status: 'delivered' });
       return true;
     }
@@ -764,7 +778,7 @@ export function startStudio({ project, decksDir = path.join(project, 'decks'), p
     } catch {}
   }
   const hook = {
-    ping: () => ({ ok: true, stamp, project: fs.realpathSync(project), windows: W.size, tabs: clients.size, url: url() }),
+    ping: () => ({ ok: true, stamp, project: fs.realpathSync(project), windows: W.size, tabs: clients.size }),
     attach(p) {
       const pid = Number(p.claudePid) || null;
       const sid = p.session ? String(p.session) : '';
@@ -788,7 +802,7 @@ export function startStudio({ project, decksDir = path.join(project, 'decks'), p
       setStatus(w, 'working');
       changed();
       checkFolder();
-      return { ok: true, url: url(w), tabs: tabsOf(w), window: w.id };
+      return { ok: true, url: url(w), link: url(w), tabs: tabsOf(w), window: w.id }; // url은 브라우저로 열 것, link는 글로 알릴 것 — 주소 하나는 한 번만 쓴다
     },
     open(p) {
       const w = windowOfHook(p) || (W.size === 1 ? windows()[0] : null);
@@ -848,6 +862,7 @@ export function startStudio({ project, decksDir = path.join(project, 'decks'), p
         soon();
         return { status: 'chat', reason: packet(sent, 'deny'), ids: sent.map((m) => m.id) };
       }
+      if (req.status === 'typed') return { status: 'chat', reason: TYPED, ids: [] };
       if (['cancelled', 'lost', 'interrupted'].includes(req.status)) return { status: 'gone' };
       return null; // 아직
     },
@@ -866,6 +881,8 @@ export function startStudio({ project, decksDir = path.join(project, 'decks'), p
       const w = windowOfHook(p);
       if (!w) return { pass: true };
       note(w, p);
+      const presses = pressesPage(p.tool, p.input || {}) ? String(p.session_id || '') : '';
+      if (presses) hands.delete(presses); // 허용을 묻는 동안은 아직 누르지 않았다 — 사용자가 화면을 쓸 수 있게
       const dir = current(w);
       const ctx = { root: ROOT, decksDir, deck: w.engaged ? dir : null, cwd: p.cwd || project, research: dir && startDone(dir) ? researchOf(dir) : 'none' };
       if (autoAllow(p.tool, p.input || {}, ctx)) return { allow: true };
@@ -878,7 +895,7 @@ export function startStudio({ project, decksDir = path.join(project, 'decks'), p
       const agent = p.agent_id || '';
       dropPermissions(w, (x) => x.agent === agent);
       const d = describe(p.tool, p.input || {}, project);
-      w.permissions.push({ id: p.id, agent, title: d.title, detail: d.detail, status: 'pending', at: Date.now(), seen: 0 });
+      w.permissions.push({ id: p.id, agent, title: d.title, detail: d.detail, status: 'pending', at: Date.now(), seen: 0, presses });
       w.permissions = w.permissions.slice(-50);
       changed();
       return { ok: true };
@@ -947,6 +964,19 @@ export function startStudio({ project, decksDir = path.join(project, 'decks'), p
         if (w.message === ASKED_IN_TERMINAL) setStatus(w, 'working');
       }
       tail(w);
+      const typed = p.event === 'UserPromptSubmit' ? String(p.prompt || '').trim() : '';
+      if (typed && !typed.startsWith('<') && !typed.includes(CHAT_HEAD)) { // '<' — 작업자 알림 · 명령 표시
+        if (w.chat.findLast((x) => x.role === 'me')?.text !== typed) {
+          say(w, { role: 'me', text: typed, status: 'delivered' });
+          w.typed.add(typed);
+        }
+        const req = pending(w);
+        if (req) {
+          req.status = 'typed';
+          w.replyNext = true;
+          working(w);
+        }
+      }
       const sent = lease(w, 'pull');
       soon();
       return sent.length ? { context: packet(sent, 'pull'), ids: sent.map((m) => m.id) } : {};
@@ -983,6 +1013,14 @@ export function startStudio({ project, decksDir = path.join(project, 'decks'), p
       ack(p.ids);
       return { ok: true };
     },
+    /** 브라우저 도구가 화면을 누르기 앞(PreToolUse) · 뒤(PostToolBatch) — 뒤에도 잠깐은 닫아 둔다(늦게 닿는 요청) */
+    hands(p) {
+      const sid = String(p.session_id || '');
+      if (!p.off) hands.set(sid, Date.now() + T.hands);
+      else if (hands.has(sid)) hands.set(sid, Math.min(hands.get(sid), Date.now() + 1500));
+      writeInbox();
+      return { ok: true };
+    },
   };
 
   // ── 훅의 빠른 길 — 대화가 와 있거나 기록 파일 위치를 아직 모르는 세션만 서버를 부르게 ──
@@ -996,7 +1034,8 @@ export function startStudio({ project, decksDir = path.join(project, 'decks'), p
       if (queued(w).length) pull.push(...who);
       if (!w.transcript) need.push(...who);
     }
-    const text = JSON.stringify({ pull, need });
+    for (const [sid, until] of hands) if (until < Date.now()) hands.delete(sid);
+    const text = JSON.stringify({ pull, need, hands: [...hands.keys()] });
     if (text === inboxText) return;
     inboxText = text;
     try {
@@ -1011,6 +1050,8 @@ export function startStudio({ project, decksDir = path.join(project, 'decks'), p
   const timer = setInterval(() => {
     const now = Date.now();
     let dirty = false;
+    restFor += Math.min(now - lastTick, T.tick * 5);
+    lastTick = now;
     for (const w of W.values()) {
       const dir = w.engaged ? current(w) : null;
       const next = `${dir || ''}|${dir ? fingerprint(dir) : ''}`;
@@ -1030,7 +1071,7 @@ export function startStudio({ project, decksDir = path.join(project, 'decks'), p
           if (fs.statSync(w.transcript).mtimeMs > w.statusAt + 3000) (working(w), (dirty = true));
         } catch {}
       }
-      if (tail(w)) dirty = true;
+      if (tail(w)) (touch(), (dirty = true));
       for (const m of w.outbox) {
         if (m.status === 'leased' && m.lease.until < now) {
           Object.assign(m, { status: 'queued', lease: null });
@@ -1074,13 +1115,27 @@ export function startStudio({ project, decksDir = path.join(project, 'decks'), p
     if (dirty) changed();
     else writeInbox();
     for (const r of clients.keys()) r.write(': \n\n');
+    if (windows().some((w) => !w.ended && (pending(w) || w.permissions.some((p) => p.status === 'pending')))) touch(); // 답을 기다리는 동안은 닫지 않는다
     if (clients.size || windows().some((w) => !w.ended && w.pid)) quietSince = now;
-    else if (now - quietSince > T.idle) (close(), onExit?.());
+    if (now - quietSince > T.idle || restFor > T.rest) (close(), onExit?.());
   }, T.tick);
 
   // ── HTTP ────────────────────────────────────────
   let server;
-  const url = (w) => `http://127.0.0.1:${server.address().port}/?t=${token}${w ? `&w=${w.id}` : ''}`;
+  /** 들어오는 주소의 코드 → { w, until, used } — 쓴 코드도 잠시 남겨, 이미 들어온 브라우저가 다시 누르면 그 창으로 보낸다 */
+  const passes = new Map();
+  const cookie = () => `deck_studio_${server.address().port}`;
+  const url = (w) => {
+    const now = Date.now();
+    for (const [c, p] of passes) if (p.until < now) passes.delete(c);
+    const code = crypto.randomBytes(16).toString('hex');
+    passes.set(code, { w: w?.id || '', until: now + T.pass, used: false });
+    return `http://127.0.0.1:${server.address().port}/go/${code}`;
+  };
+  const hasCookie = (req) => String(req.headers.cookie || '').split(';').some((c) => {
+    const i = c.indexOf('=');
+    return c.slice(0, i).trim() === cookie() && same(c.slice(i + 1).trim(), token);
+  });
   const HEAD = { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' };
   const send = (res, code, body) => {
     if (res.destroyed || res.writableEnded) return;
@@ -1157,6 +1212,7 @@ export function startStudio({ project, decksDir = path.join(project, 'decks'), p
         if (origin || !same(req.headers['x-deck-hook'], hookToken)) return send(res, 403, { error: '토큰이 맞지 않습니다' });
         const name = u.pathname.slice(6);
         const body = req.method === 'POST' ? await readBody(req, 8 * 1024 * 1024) : {};
+        if (!['ping', 'poll', 'poll-permission', 'wait'].includes(name)) touch();
         if (name === 'shutdown') {
           send(res, 200, { ok: true });
           close();
@@ -1172,13 +1228,29 @@ export function startStudio({ project, decksDir = path.join(project, 'decks'), p
         return send(res, 200, hook[name](body));
       }
 
-      if (!same(u.searchParams.get('t'), token)) return send(res, 403, { error: '주소가 맞지 않습니다. Claude에서 /start(또는 /deck:start)를 다시 입력해 주세요.' });
+      if (u.pathname === '/favicon.ico') return (res.writeHead(204, HEAD), res.end()); // 브라우저가 알아서 찾는 탭 아이콘 — 없다고 화면 콘솔에 오류가 남지 않게
+      const isIn = hasCookie(req);
+      const isPage = req.method === 'GET' && (u.pathname === '/' || /^\/w\/[0-9a-f]+$/.test(u.pathname));
+      const html = (code, body, more = {}) => {
+        res.writeHead(code, { ...HEAD, 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY', 'Content-Security-Policy': "default-src 'self' 'unsafe-inline' data: blob:; connect-src 'self'; frame-ancestors 'none'", ...more });
+        res.end(body);
+      };
+      if (req.method === 'GET' && u.pathname.startsWith('/go/')) {
+        const p = passes.get(u.pathname.slice(4));
+        const isNew = !!p && !p.used && p.until > Date.now();
+        if (!isNew && !isIn) return html(403, NO_PASS);
+        if (isNew) p.used = true;
+        touch();
+        res.writeHead(302, { ...HEAD, Location: p?.w ? `/w/${p.w}` : '/', 'Cache-Control': 'no-store', ...(isNew ? { 'Set-Cookie': `${cookie()}=${token}; Path=/; HttpOnly; SameSite=Lax` } : {}) });
+        return res.end();
+      }
+      if (!isIn) return isPage ? html(403, NO_PASS) : send(res, 403, { error: `작업 화면에 들어온 적이 없는 브라우저입니다. Claude에서 ${START}를 다시 입력해 주세요.` });
+      // 다른 사이트 · 다른 포트의 페이지가 부른 읽기 — 쿠키는 따라오지만 받지 않는다(주소창에 직접 친 것은 none)
+      const from = req.headers['sec-fetch-site'];
+      if (!isPage && from && !['same-origin', 'none'].includes(from)) return send(res, 403, { error: '다른 곳에서 온 요청은 받지 않습니다' });
       const w = windowOf(u);
       if (req.method === 'GET') {
-        if (u.pathname === '/') {
-          res.writeHead(200, { ...HEAD, 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY', 'Content-Security-Policy': "default-src 'self' 'unsafe-inline' data: blob:; connect-src 'self'; frame-ancestors 'none'" });
-          return res.end(page);
-        }
+        if (isPage) return (touch(), html(200, page));
         if (u.pathname === '/api/state') return send(res, 200, state(w));
         if (u.pathname === '/api/events') {
           res.writeHead(200, { ...HEAD, 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' });
@@ -1209,6 +1281,8 @@ export function startStudio({ project, decksDir = path.join(project, 'decks'), p
       }
       if (req.method !== 'POST') return send(res, 405, { error: '받지 않는 요청입니다' });
       if (!origin || !hosts.some((h) => origin === `http://${h}`)) return send(res, 403, { error: '다른 곳에서 온 요청은 받지 않습니다' });
+      if (handsOn() && u.pathname !== '/api/permission') return send(res, 409, { error: 'Claude가 브라우저를 움직이는 중이라 받지 않았습니다. 잠깐 뒤에 다시 눌러 주세요.' });
+      touch();
       if (u.pathname === '/api/new') {
         const len = Number(req.headers['content-length']);
         if (Number.isFinite(len) && len > maxBytes + 1024 * 1024) return send(res, 413, { error: `한 번에 ${Math.round(maxBytes / 1024 / 1024)}MB까지 받습니다` });
@@ -1234,7 +1308,10 @@ export function startStudio({ project, decksDir = path.join(project, 'decks'), p
       }
       if (u.pathname === '/api/permission') {
         const p = findPerm(body.id);
-        if (p?.status === 'pending') p.status = body.behavior === 'allow' ? 'allow' : 'deny';
+        if (p?.status === 'pending') {
+          p.status = body.behavior === 'allow' ? 'allow' : 'deny';
+          if (p.presses && p.status === 'allow') hands.set(p.presses, Date.now() + T.hands);
+        }
         changed();
         return send(res, 200, { ok: true });
       }

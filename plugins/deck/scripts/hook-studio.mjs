@@ -2,8 +2,9 @@
 //   ask        PreToolUse · AskUserQuestion — 질문을 화면에 띄우고 답을 기다려 돌려준다. 기다리는 사이 대화가 오면 질문을 끊고 대화를 전한다
 //   permission PermissionRequest — 덱 작업은 자동 허용, 나머지는 화면의 「허용 · 거절」
 //   stop       Stop · StopFailure · SessionEnd — 화면에 멈춤과 턴의 마지막 말을 알린다. 대화가 와 있으면 멈추지 않고 전한다
-//   pull       PostToolBatch · UserPromptSubmit — 하던 일 사이에 대화를 전한다(작업자 안에서는 하지 않는다)
+//   pull       PostToolBatch · UserPromptSubmit — 하던 일 사이에 대화를 전한다(작업자 안에서는 하지 않는다). 확인을 기다리는 동안 Claude 창에 친 말이면 그 확인을 접어 말이 먼저 닿게 한다
 //   wait       Stop(asyncRewake) — 쉬는 동안 대화를 기다렸다가 오면 깨운다(stderr + exit 2)
+//   hands      PreToolUse · 브라우저 도구 — 작업 화면 주소를 열려 하면 막고, 누르는 동안은 서버가 화면의 답을 받지 않게 한다
 //   interrupt  Interrupt(Esc) — 화면에 「터미널에서 멈춤」을 알린다
 // 판정은 서버(engine/src/studio/server.js)가 한다. 여기서는 전하고 기다리기만 한다. 서버가 응답하지 않으면 손을 뗀다(exit 0).
 // 받은 대화는 /hook/ack로 받았다고 알린 뒤에 Claude에게 넘긴다 — 알리지 못하면 서버가 다른 길로 다시 보낸다(번호로 중복을 거른다).
@@ -11,7 +12,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isDeckCommand } from '../engine/src/studio/allow.js';
+import { aimsAtStudio, isDeckCommand, pressesPage } from '../engine/src/studio/allow.js';
 import { callStudio, inboxFile, readConn } from '../engine/src/studio/conn.js';
 import { ROOT, readPayload } from './_deckutil.mjs';
 
@@ -70,7 +71,7 @@ async function ask() {
   const say = (o) => out({ hookSpecificOutput: { hookEventName: 'PreToolUse', ...o } });
   if (r.deny) return say({ permissionDecision: 'deny', permissionDecisionReason: r.deny });
   const a = await waitFor('/hook/poll', id);
-  // 기다리는 사이 대화창에 말이 왔다 — 질문을 접고 그 말을 먼저 전한다(Claude가 처리한 뒤 다시 묻는다)
+  // 기다리는 사이 대화창(또는 Claude 창)에 말이 왔다 — 질문을 접고 그 말을 먼저 전한다(Claude가 처리한 뒤 다시 묻는다)
   if (a?.status === 'chat') {
     await ack(a.ids);
     return say({ permissionDecision: 'deny', permissionDecisionReason: a.reason });
@@ -110,20 +111,17 @@ async function stop() {
 
 /** 하던 일 사이 — 대화 표시 파일에 이 세션이 없으면 서버를 부르지 않는다(작업 묶음마다 뜨므로) */
 async function pull() {
-  if (payload.agent_id) return; // 작업자(서브에이전트) 안 — 본 대화에만 전한다
   const event = payload.hook_event_name;
-  if (event !== 'UserPromptSubmit') {
-    let flag;
-    try {
-      flag = JSON.parse(fs.readFileSync(inboxFile(conn.project), 'utf8'));
-    } catch {
-      return;
-    }
-    const me = [payload.session_id, claude_pid && `pid:${claude_pid}`].filter(Boolean);
-    const hit = (xs) => Array.isArray(xs) && xs.some((x) => me.includes(x));
-    if (!hit(flag.pull) && !hit(flag.need)) return;
-  }
-  const r = await callStudio(conn, '/hook/pull', { session_id: payload.session_id, claude_pid, transcript_path: payload.transcript_path, agent_id: payload.agent_id, event }, { timeoutMs: 1500 });
+  let flag = {};
+  try {
+    flag = JSON.parse(fs.readFileSync(inboxFile(conn.project), 'utf8'));
+  } catch {}
+  const me = [payload.session_id, claude_pid && `pid:${claude_pid}`].filter(Boolean);
+  const hit = (xs) => Array.isArray(xs) && xs.some((x) => me.includes(x));
+  if (hit(flag.hands)) await callStudio(conn, '/hook/hands', { session_id: payload.session_id, off: true }, { timeoutMs: 800 });
+  if (payload.agent_id) return; // 작업자(서브에이전트) 안 — 본 대화에만 전한다
+  if (event !== 'UserPromptSubmit' && !hit(flag.pull) && !hit(flag.need)) return;
+  const r = await callStudio(conn, '/hook/pull', { session_id: payload.session_id, claude_pid, transcript_path: payload.transcript_path, agent_id: payload.agent_id, event, ...(event === 'UserPromptSubmit' ? { prompt: payload.prompt } : {}) }, { timeoutMs: 1500 });
   if (!r?.context) return;
   await ack(r.ids);
   out({ hookSpecificOutput: { hookEventName: event, additionalContext: r.context } });
@@ -158,8 +156,17 @@ async function wait() {
   clearInterval(watch);
 }
 
+/** 브라우저 도구 — 작업 화면은 사용자가 답하는 자리다 */
+async function hands() {
+  const { tool_name: tool, tool_input: input } = payload;
+  if (aimsAtStudio(tool, input, conn.port)) {
+    return out({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: '작업 화면은 사용자가 답하는 자리라 브라우저 도구로 열거나 누르지 않습니다. 물을 것은 AskUserQuestion으로, 화면에 무엇이 보이는지는 사용자에게 물으세요.' } });
+  }
+  if (pressesPage(tool, input)) await callStudio(conn, '/hook/hands', { session_id: payload.session_id }, { timeoutMs: 1500 });
+}
+
 async function interrupt() {
   await callStudio(conn, '/hook/interrupt', { session_id: payload.session_id, claude_pid }, { timeoutMs: 1200 });
 }
 
-if (conn || (payload && kind === 'permission')) await { ask, permission, stop, pull, wait, interrupt }[kind]?.();
+if (conn || (payload && kind === 'permission')) await { ask, permission, stop, pull, wait, hands, interrupt }[kind]?.();
