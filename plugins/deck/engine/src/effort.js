@@ -1,5 +1,6 @@
 // effort 판정 — 위임할 실행자 · 메인 판단 턴의 추론 깊이를 정책(library/effort-policy.yaml)과 덱 상태로 정한다.
-// 덱 상태(재발 · 다시 확인 · 덱 유형)는 스스로 읽고, 메인만 아는 것(회차 · 범위 · 작업 종류)은 인자로 받는다.
+// 덱 상태(작업 깊이 · 재발 · 다시 확인 · 덱 유형)는 스스로 읽고, 메인만 아는 것(회차 · 범위 · 작업 종류)은 인자로 받는다.
+// 작업 깊이(brief.effort — 착수 때 사용자가 고름)는 모든 값을 같이 내린다: 중간 −1 · 낮음 −2(하한 · 상한도 함께, 맨 아래는 low).
 import fs from 'node:fs';
 import path from 'node:path';
 import * as yaml from 'js-yaml';
@@ -39,11 +40,16 @@ export function validatePolicy(pol) {
 }
 
 /** 덱 상태에서 읽는 신호 — 덱이 없으면 빈 신호 */
+export const DEPTH_SHIFT = { high: 0, medium: -1, low: -2 };
+const DEPTH_LABEL = { high: '높음', medium: '중간', low: '낮음' };
+
 export function deckSignals(deck) {
-  const s = { type: '', recheck: [], recurTypes: [] };
+  const s = { type: '', depth: 'high', recheck: [], recurTypes: [] };
   if (!deck) return s;
   try {
-    s.type = String(readFrontmatter(read(path.join(deck, 'brief.md')))?.type || '');
+    const b = readFrontmatter(read(path.join(deck, 'brief.md'))) || {};
+    s.type = String(b.type || '');
+    if (DEPTH_SHIFT[b.effort] != null) s.depth = b.effort;
   } catch {
     /* 브리프 없음 */
   }
@@ -69,8 +75,13 @@ const step = (lv, d) => LEVELS[Math.max(0, Math.min(LEVELS.length - 1, idx(lv) +
  */
 export function decide(target, opts = {}, { policy, signals = deckSignals(null) } = {}) {
   const pol = policy || loadPolicy();
-  if (pol.skills?.[target]) return { target, level: pol.skills[target], base: pol.skills[target], reasons: ['스킬 frontmatter 값(그 턴의 나머지에만 적용)'] };
-  if (target === 'main') return { target, level: pol.main.recommend, base: pol.main.recommend, reasons: ['스킬로 안 덮이는 큰 메인 판단의 권장값'] };
+  const shift = DEPTH_SHIFT[signals.depth] || 0;
+  const depthWhy = shift ? [`덱 작업 깊이 ${DEPTH_LABEL[signals.depth]} ${shift}`] : [];
+  if (pol.skills?.[target]) {
+    const v = pol.skills[target];
+    return { target, level: step(v, shift), base: v, reasons: ['스킬 frontmatter 값(그 턴의 나머지에만 적용)', ...depthWhy, ...(shift ? [`스킬 직후 effort-${step(v, shift)} 스킬을 이어 부른다`] : [])] };
+  }
+  if (target === 'main') return { target, level: step(pol.main.recommend, shift), base: pol.main.recommend, reasons: ['스킬로 안 덮이는 큰 메인 판단의 권장값', ...depthWhy] };
   const a = pol.agents?.[target];
   if (!a) throw new Error(`정책에 없는 대상: ${target} — ${[...Object.keys(pol.agents || {}), ...Object.keys(pol.skills || {}), 'main'].join(' · ')}`);
   const round = Number(opts.round) || 1;
@@ -80,11 +91,12 @@ export function decide(target, opts = {}, { policy, signals = deckSignals(null) 
     k = a.kinds?.[opts.kind];
     if (!k) throw new Error(`${target}의 --kind는 ${Object.keys(a.kinds || {}).join('|') || '(없음)'}`);
   }
-  const base = k?.base || a.base;
-  const floor = k?.floor || a.floor;
-  const ceiling = k?.ceiling || a.ceiling;
+  // 작업 깊이는 기본 · 하한 · 상한을 함께 옮긴다 — 재발 · 판돈으로 올라가도 덱이 고른 깊이 안에서
+  const base = step(k?.base || a.base, shift);
+  const floor = step(k?.floor || a.floor, shift);
+  const ceiling = step(k?.ceiling || a.ceiling, shift);
   const types = k?.types || a.types || [];
-  const reasons = [`기본 ${base}${k ? `(작업 종류 ${opts.kind})` : ''}`];
+  const reasons = [`기본 ${base}${k ? `(작업 종류 ${opts.kind})` : ''}`, ...depthWhy];
   let d = 0;
   if (round >= 2 && items != null && items <= (pol.scope_small ?? 2)) {
     d -= 1;

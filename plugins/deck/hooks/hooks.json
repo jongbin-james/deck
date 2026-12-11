@@ -1,5 +1,5 @@
 {
-  "description": "deck — 진행 상태 알림 · 산출물과 진행 기록 보호 · 검색 금지어 차단 · 덱 파일 린트 · 작업 화면 연결",
+  "description": "deck — 진행 상태 알림 · 산출물과 진행 기록 보호 · 검색 금지어 차단 · 덱 파일 린트 · 작업 화면 연결(질문 · 대화 · 허용) · 작업 깊이",
   "hooks": {
     "SessionStart": [
       { "hooks": [ { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hook-progress.mjs", "--plugin"] } ] }
@@ -7,13 +7,17 @@
     "PreToolUse": [
       { "matcher": "Write|Edit|MultiEdit|NotebookEdit|Bash|PowerShell", "hooks": [ { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hook-guard.mjs"] } ] },
       { "matcher": "WebSearch|WebFetch", "hooks": [ { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hook-secret.mjs"] } ] },
-      { "matcher": "AskUserQuestion", "hooks": [ { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hook-studio.mjs", "ask"], "timeout": 86400, "statusMessage": "브라우저에서 답해 주세요" } ] }
+      { "matcher": "AskUserQuestion", "hooks": [ { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hook-studio.mjs", "ask"], "timeout": 86400, "statusMessage": "브라우저에서 답해 주세요" } ] },
+      { "matcher": "Agent", "hooks": [ { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hook-depth.mjs", "--plugin"], "timeout": 10 } ] }
     ],
     "PermissionRequest": [
       { "hooks": [ { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hook-studio.mjs", "permission"], "timeout": 86400 } ] }
     ],
     "Stop": [
-      { "hooks": [ { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hook-studio.mjs", "stop"], "timeout": 10 } ] }
+      { "hooks": [
+        { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hook-studio.mjs", "stop"], "timeout": 10 },
+        { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hook-studio.mjs", "wait"], "asyncRewake": true, "timeout": 86400 }
+      ] }
     ],
     "StopFailure": [
       { "hooks": [ { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hook-studio.mjs", "stop"], "timeout": 10 } ] }
@@ -21,8 +25,18 @@
     "SessionEnd": [
       { "hooks": [ { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hook-studio.mjs", "stop"], "timeout": 10 } ] }
     ],
+    "UserPromptSubmit": [
+      { "hooks": [ { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hook-studio.mjs", "pull"], "timeout": 5 } ] }
+    ],
+    "PostToolBatch": [
+      { "hooks": [ { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hook-studio.mjs", "pull"], "timeout": 5 } ] }
+    ],
+    "Interrupt": [
+      { "hooks": [ { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hook-studio.mjs", "interrupt"], "timeout": 5 } ] }
+    ],
     "PostToolUse": [
-      { "matcher": "Write|Edit|MultiEdit", "hooks": [ { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hook-lint.mjs"], "timeout": 90 } ] }
+      { "matcher": "Write|Edit|MultiEdit", "hooks": [ { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hook-lint.mjs"], "timeout": 90 } ] },
+      { "matcher": "Skill", "hooks": [ { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hook-depth.mjs", "--plugin"], "timeout": 10 } ] }
     ]
   }
 }

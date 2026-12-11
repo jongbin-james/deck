@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readBinding } from '../engine/src/sessions.js';
 
 /** 덱이 있는 사용자 프로젝트 — Claude Code가 넘기는 CLAUDE_PROJECT_DIR, 없으면 이 스크립트의 상위 폴더 */
 export const ROOT = process.env.CLAUDE_PROJECT_DIR || path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -44,7 +45,10 @@ export function loadProgress(deck) {
 
 export const openStage = (data) => (data?.stages || []).find((s) => s.status !== 'done') || null;
 
-export function currentDeck() {
+/** 이 창(세션)의 덱 — 세션 묶음(decks/.sessions/), 없으면 마지막에 연 덱(.current) */
+export function currentDeck(sid = '') {
+  const mine = readBinding(DECKS, sid);
+  if (mine) return path.join(DECKS, mine.slug);
   try {
     const slug = fs.readFileSync(path.join(DECKS, '.current'), 'utf8').trim();
     const p = path.join(DECKS, slug);

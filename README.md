@@ -7,6 +7,6 @@
 /plugin install deck@jongbin-james-deck
 ```
 
-설명 · 준비물 · 쓰는 법: [plugins/deck/README.md](plugins/deck/README.md)
+위 명령은 터미널용입니다. Claude 앱(Code 탭)에서 설치하는 법과 설명 · 준비물 · 쓰는 법: [plugins/deck/README.md](plugins/deck/README.md)
 
 MIT License

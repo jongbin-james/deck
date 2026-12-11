@@ -7,6 +7,7 @@
 // 3. 차트 글꼴: 차트 텍스트에 latin만 있어 한글이 맑은 고딕으로 대체됨 → ea·cs 추가.
 // 4. 언어: lang="en-US" → ko-KR. ea·cs의 중국어 charset 힌트 제거.
 // 5. 아이콘(이름이 「….iconN」 또는 카드 안 「….icon」인 사용자 도형): 선 끝·꺾임을 둥글게 — Lucide 원본 모양, 「h.01」 점이 보이게.
+// 6. 그림 설명(descr): pptxgenjs는 설명이 없으면 그림 파일의 전체 경로를 적는다(빈 값을 줘도 같다) — 받은 사람에게 폴더 · 계정 이름이 보이므로 비운다.
 import fs from 'node:fs';
 import JSZip from 'jszip';
 import { DOMParser, XMLSerializer } from '@xmldom/xmldom';
@@ -44,6 +45,28 @@ function patchStrings(xml, lang, eaLnBrk) {
     .replace(/\blang="en-US"/g, `lang="${lang}"`);
   if (eaLnBrk) out = out.replace(/eaLnBrk="1"/g, 'eaLnBrk="0"');
   return out;
+}
+
+const PATH_DESCR = /(<p:cNvPr\b[^>]*?\sdescr=")(?:\/|file:|[A-Za-z]:[\\/])[^"]*"/g;
+/** 파일 경로가 적힌 그림 설명 수 */
+export const pathDescrs = (xml) => (xml.match(PATH_DESCR) || []).length;
+const stripPathDescrs = (xml) => xml.replace(PATH_DESCR, '$1"');
+
+/** 이미 만든 pptx에서 그림 설명의 파일 경로만 지운 사본을 쓴다. 지울 것이 없으면 그대로 복사. 반환: 지운 수 */
+export async function scrubPaths(src, dest) {
+  const raw = fs.readFileSync(src);
+  const zip = await JSZip.loadAsync(raw, { createFolders: false });
+  let n = 0;
+  for (const name of Object.keys(zip.files)) {
+    if (!SLIDE_LIKE.test(name)) continue;
+    const xml = await zip.file(name).async('string');
+    const k = pathDescrs(xml);
+    if (!k) continue;
+    n += k;
+    zip.file(name, stripPathDescrs(xml), { createFolders: false });
+  }
+  fs.writeFileSync(dest, n ? await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE', compressionOptions: { level: 6 } }) : raw);
+  return n;
 }
 
 /** 슬라이드의 모든 단락에 eaLnBrk="0"을 명시한다(pPr이 없으면 만든다). */
@@ -150,6 +173,7 @@ export async function postProcess(pptxPath, opts = {}) {
     if (!isSlide && !isChart && !isPres && !isTheme) continue;
     const original = await zip.file(name).async('string');
     let xml = patchStrings(original, lang, eaLnBrk);
+    if (isSlide) xml = stripPathDescrs(xml);
     const isContentSlide = /^ppt\/slides\/slide\d+\.xml$/.test(name);
     if (isContentSlide || isChart || isTheme) {
       const doc = parse(xml);

@@ -11,18 +11,30 @@
 
 ## 설치
 
-Claude Code에서:
+### Claude 앱(Code 탭)
+
+로컬 세션을 열고 Claude에게 이렇게 시키세요.
+
+> `claude plugin marketplace add jongbin-james/deck` 과 `claude plugin install deck@jongbin-james-deck` 을 차례로 실행해 줘
+
+끝나면 **새 세션**을 열고 `/deck:start`를 입력합니다. 한 번 등록한 뒤에는 입력창 옆 **+** → **Add plugins**(또는 **Plugins** → **Browse plugins**)에서도 고를 수 있습니다.
+
+업데이트할 때는 「`claude plugin update deck@jongbin-james-deck` 실행해 줘」라고 시킨 뒤 새 세션을 엽니다.
+
+### 터미널
 
 ```
 /plugin marketplace add jongbin-james/deck
 /plugin install deck@jongbin-james-deck
 ```
 
+앱과 터미널은 같은 컴퓨터에서 설정을 함께 쓰므로 한쪽에만 설치하면 됩니다(사용자 범위로 설치했을 때).
+
 설치할 때 기본 포인트 컬러와 기본 크기를 물어봅니다(비워 두어도 됩니다). 의존성(npm)은 설치 때 자동으로 받습니다.
 
 ### 자동 업데이트 켜기(권장)
 
-외부 마켓플레이스는 자동 업데이트가 기본으로 꺼져 있습니다. `/plugin` → **Marketplaces** → `jongbin-james-deck` → 자동 업데이트를 켜세요. 직접 받으려면 `/plugin update deck`.
+외부 마켓플레이스는 자동 업데이트가 기본으로 꺼져 있습니다. 터미널의 Claude Code에서 `/plugin` → **Marketplaces** → `jongbin-james-deck` → 자동 업데이트를 켜세요. 직접 받으려면 `/plugin update deck`.
 
 ## 준비물
 
@@ -33,7 +45,7 @@ Claude Code에서:
 | Microsoft PowerPoint for Mac | 권장 | PPTX만 만들고 PDF · 실제 줄바꿈 검사는 건너뜁니다 |
 | poppler(`brew install poppler`) | 선택 | 장 그림 · PDF 서체 검사를 건너뜁니다 |
 
-처음 한 번 `/deck:deck-setup`으로 점검하세요. PowerPoint 연동은 처음 실행 때 macOS 자동화 권한 허용이 필요합니다.
+처음 한 번 `/deck:deck-setup`으로 점검하세요. PowerPoint 연동은 처음 쓸 때 macOS가 허용을 두 가지 묻습니다 — PowerPoint 폴더 접근(작업 화면을 열 때)과 PowerPoint 제어(첫 시안을 만들 때). 둘 다 「허용」을 눌러 주세요. 답할 때까지 작업이 멈춥니다.
 
 Windows는 아직 PowerPoint 연동을 준비 중입니다. 프로젝트에 `deck.config.yaml`을 만들고 `office: none`을 적으면 PPTX까지는 만들 수 있습니다.
 
@@ -43,15 +55,15 @@ Windows는 아직 PowerPoint 연동을 준비 중입니다. 프로젝트에 `dec
 /start
 ```
 
-`/start 3분기 실적과 내년 투자 계획을 이사회에 보고`처럼 설명을 함께 적으면 새 덱 화면에 미리 채워집니다. 다른 플러그인과 이름이 겹치면 `/deck:start`를 쓰세요. 「발표 자료 만들어줘」라고 말해도 같은 화면이 열립니다.
+`/start 3분기 실적과 내년 투자 계획을 이사회에 보고`처럼 설명을 함께 적으면 새 덱 화면에 미리 채워집니다. Claude 앱에서나 다른 플러그인과 이름이 겹칠 때는 `/deck:start`를 쓰세요. 「발표 자료 만들어줘」라고 말해도 같은 화면이 열립니다.
 
-브라우저 화면이 열린 뒤에는 터미널을 켜 두기만 하면 됩니다. 터미널을 닫으면 작업도 멈추지만, 덱은 저장돼 있어 `/start`로 이어집니다.
+브라우저 화면이 열린 뒤에는 Claude(앱 또는 터미널)를 켜 두기만 하면 됩니다. 닫으면 작업도 멈추지만, 덱은 저장돼 있어 `/start`로 이어집니다.
 
 - 새 덱 — 제목 · 개요 · 자료 첨부 · 용도 · 크기 · 분량 · 리서치 · 포인트 컬러를 적고 「시작하기」
 - 리서치 — 「받은 자료만」이면 건너뛰고, 「보강 · 전면 조사」를 고르면 웹에서 근거를 찾아 출처와 함께 정리합니다. 검색 금지어(미공개 회사명 등)는 검색에 넣지 않습니다
 - 목차 확인 — 제목 · 부제를 바로 고치고, 순서를 바꾸고, 장을 뺄 수 있습니다. 의견을 남기면 반영해 다시 보여 줍니다
 - 시안 확인 — 장 그림을 눌러 그 자리에 의견을 남깁니다. 새 판에서는 이전 판과 비교하고 의견이 반영됐는지 봅니다
-- 완료 — PPTX · PDF를 내려받습니다. 받은 뒤에도 고칠 곳을 남기면 새 판을 만듭니다
+- 완료 — PPTX · PDF를 저장할 폴더를 골라 내려받습니다(Safari · Firefox는 브라우저의 다운로드 폴더로). 받은 뒤에도 고칠 곳을 남기면 새 판을 만듭니다
 
 작업 화면은 이 PC에서만 열립니다(127.0.0.1). 원격 접속(SSH)이나 브라우저를 열 수 없는 환경에서는 같은 흐름을 터미널 선택 창으로 진행합니다.
 

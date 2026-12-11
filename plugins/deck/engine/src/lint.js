@@ -48,11 +48,12 @@ export const RULES = [
   { id: 'DS-36', on: 'brief.md', level: 'warn', what: 'size a4(출력 · 제출용)인데 mode present(발표형)' },
   { id: 'DS-37', on: 'deck.yaml', level: 'warn', what: '브리프에 로고(brand.logo)가 있는데 deck.logo가 비었음 · deck.logo · logo-dark 파일이 없음' },
   { id: 'DV-09', on: 'deck.yaml', level: 'warn', what: 'deck.citations가 브리프 citations(출처 표기)와 다름 — 비운 deck.citations는 footer로 본다' },
-  { id: 'BRIEF', on: 'brief.md', level: 'error', what: '앞머리 형식(mode · size · research · citations · brand.accent hex · brand.logo 파일(PNG · JPG, 있는 파일) · confidential_terms 목록)' },
+  { id: 'BRIEF', on: 'brief.md', level: 'error', what: '앞머리 형식(mode · size · research · citations · effort(작업 깊이) · brand.accent hex · brand.logo 파일(PNG · JPG, 있는 파일) · confidential_terms 목록)' },
 ];
 
 const SKELETON = { minBody: 8, maxShare: 0.25, maxBand: 0.3 }; // AT-26 기준 — DESIGN.md AT-26과 같다
 export const CITATIONS = ['chapter', 'footer', 'none']; // 출처 표기 — 착수 citations 칸(templates/intake.schema.json)과 같다
+export const DEPTHS = ['high', 'medium', 'low']; // 작업 깊이 — 착수 effort 칸과 같다
 
 // ── 문안 검사 재료 ──────────────────────────────────────
 const EMOJI = /[\p{Extended_Pictographic}✀-➿⭐■-◿☀-⛿]/gu; // 화살표는 AT-18에서 따로 본다
@@ -420,6 +421,7 @@ function lintBrief(file, add) {
   if (b.size && !['16x9', '4x3', 'a4'].includes(String(b.size))) add('error', 'BRIEF', 'brief.size', '16x9 · 4x3 · a4 가운데 하나');
   if (b.research && !['none', 'augment', 'full'].includes(String(b.research))) add('error', 'BRIEF', 'brief.research', 'none(받은 자료만) · augment(보강) · full(전면 조사) 가운데 하나');
   if (b.citations && !CITATIONS.includes(String(b.citations))) add('error', 'BRIEF', 'brief.citations', 'chapter(뒷장에 모아서) · footer(장 아래에) · none(표기 안 함) 가운데 하나');
+  if (b.effort && !DEPTHS.includes(String(b.effort))) add('error', 'BRIEF', 'brief.effort', 'high(높음) · medium(중간) · low(낮음) 가운데 하나 — 작업 깊이');
   const logo = b.brand?.logo;
   if (logo) {
     if (!/\.(png|jpe?g)$/i.test(String(logo))) add('error', 'BRIEF', 'brief.brand.logo', `PNG · JPG 파일이어야 합니다: ${logo}`);

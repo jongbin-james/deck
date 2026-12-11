@@ -10,6 +10,7 @@ density: ""              # 비우면 standard. dense = 조밀 읽기형(read에�
 length: ""               # 본문 장 수 「내외」(대략값, 숫자) — 표지·목차·간지·출처 장 제외. 목차는 이 값 ±20% 안에서 내용에 맞춘다(SL-09)
 research: ""             # none(받은 자료만) | augment(받은 자료 + 공개 자료로 보강) | full(전면 조사)
 citations: ""            # chapter(뒷장에 모아서 — 번호 + 출처 표, 기본) | footer(장 아래에) | none(표기 안 함 — 화면에만 안 보이고 사실 연결은 그대로 검사)
+effort: ""               # 작업 깊이 — high(높음, 기본) | medium(중간: 조사 · 구성 · 검토를 한 단계 가볍게) | low(낮음: 두 단계 가볍게, 빠른 초안)
 deadline: ""             # YYYY-MM-DD, 없으면 비움
 language: ko
 brand:

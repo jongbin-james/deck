@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import * as yaml from 'js-yaml';
 import { PROJECT } from '../tokens.js';
+import { withLock } from '../lock.js';
 import * as mac from './mac.js';
 import * as win from './win.js';
 import * as none from './none.js';
@@ -33,10 +34,15 @@ export function officeBackend() {
   return 'none';
 }
 
-/** PowerPoint로 PDF 저장 · 줄 조회 · 재저장 사본 — 연동이 없으면 skipped */
+/**
+ * PowerPoint로 PDF 저장 · 줄 조회 · 재저장 사본 — 연동이 없으면 skipped.
+ * PowerPoint는 하나라 창(Claude 세션) 여럿이 동시에 부르면 차례로 쓴다(사용자 단위 잠금). opts.what — 기다리는 쪽에 보일 이름, opts.onWait(owner)
+ */
 export async function officeSession(opts) {
   const name = officeBackend();
-  const r = await BACKENDS[name].powerpointSession(opts);
+  if (name === 'none') return { ...(await BACKENDS.none.powerpointSession(opts)), backend: name };
+  const ttl = (opts.timeoutMs || 180000) + 5 * 60000;
+  const r = await withLock('powerpoint', () => BACKENDS[name].powerpointSession(opts), { ttl, wait: 30 * 60000, what: opts.what || 'PowerPoint 세션', onWait: opts.onWait });
   return { ...r, backend: name };
 }
 

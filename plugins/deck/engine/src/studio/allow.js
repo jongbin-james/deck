@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const SUB = new Set(['init', 'use', 'progress', 'done', 'reopen', 'wait', 'received', 'note', 'lint', 'facts', 'story', 'patterns', 'icons', 'logo', 'build', 'pdf', 'shots', 'check', 'render', 'snapshot', 'finalize', 'feedback', 'lessons', 'exemplar', 'effort', 'doctor', 'studio', 'help']);
-const PROTECTED = /(^|[/\\])(progress\.json|feedback\.jsonl|feedback\.md|auto-report\.json)$|[/\\](04_out|00_inbox|05_qa[/\\]review)([/\\]|$)/;
+const PROTECTED = /(^|[/\\])(progress\.json|feedback\.jsonl|feedback\.md|auto-report\.json|chat\.jsonl)$|[/\\](04_out|00_inbox|05_qa[/\\]review)([/\\]|$)/;
 
 /**
  * 셸 한 줄을 낱말로 — 따옴표만 푼다. 명령을 잇거나 바꿔 넣을 수 있는 글자(; | & $ 백틱 · 줄바꿈 · 괄호 · 리다이렉트 · 역슬래시)가

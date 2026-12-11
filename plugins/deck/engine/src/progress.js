@@ -127,6 +127,7 @@ export function checks(deck, n, { lab = isLab() } = {}) {
     const acc = b.brand?.accent;
     add('brief.brand.accent는 비우거나 6자리 hex', !!parsed && (!acc || /^#?[0-9A-Fa-f]{6}$/.test(String(acc))));
     add('brief.citations는 비우거나 chapter|footer|none', !b.citations || ['chapter', 'footer', 'none'].includes(String(b.citations)));
+    add('brief.effort(작업 깊이)는 비우거나 high|medium|low', !b.effort || ['high', 'medium', 'low'].includes(String(b.effort)));
     const logo = b.brand?.logo;
     add('brief.brand.logo는 비우거나 덱 폴더 안 PNG · JPG 파일', !logo || (/\.(png|jpe?g)$/i.test(String(logo)) && exists(p(deck, String(logo)))));
   }
@@ -286,20 +287,37 @@ export function factsCheck(deck) {
   return { errors, warns, facts: facts.length, sources: sources.length };
 }
 
-/** 01_research/facts/{qid}.yaml · sources/{qid}.yaml → facts.yaml · sources.yaml (ID 충돌 검사) */
-export function factsMerge(deck) {
+/** 01_research/facts/{qid}.yaml · sources/{qid}.yaml → facts.yaml · sources.yaml (ID 검사).
+ * 같은 ID가 질문 파일 둘에 다른 내용으로 있으면 번호가 겹친 것, 한 파일에만 있는데 합본과 다르면 내용이 바뀐 것 — 바뀐 것은 update에 적은 ID만 덮는다 */
+const sorted = (v) => (v && typeof v === 'object' && !(v instanceof Date) ? (Array.isArray(v) ? v.map(sorted) : Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted(v[k])]))) : v);
+const sameItem = (a, b) => JSON.stringify(sorted(a)) === JSON.stringify(sorted(b));
+const cellText = (v) => (v === undefined ? '(없음)' : JSON.stringify(v));
+export function factsMerge(deck, { update = [] } = {}) {
   const dir = p(deck, '01_research');
   const merged = { facts: loadYaml(p(dir, 'facts.yaml')), sources: loadYaml(p(dir, 'sources.yaml')) };
-  const added = { facts: 0, sources: 0 };
+  const added = { facts: 0, sources: 0, updated: [] };
+  const clashes = [];
+  const diffs = [];
   for (const kind of ['facts', 'sources']) {
     const sub = p(dir, kind);
     if (!exists(sub)) continue;
     const have = new Map(merged[kind].map((x) => [String(x.id), x]));
+    const from = new Map(); // ID → 처음 나온 질문 파일
     for (const f of fs.readdirSync(sub).filter((x) => /\.ya?ml$/.test(x)).sort()) {
       for (const item of loadYaml(p(sub, f))) {
         const id = String(item.id);
-        if (have.has(id)) {
-          if (JSON.stringify(have.get(id)) !== JSON.stringify(item)) throw new Error(`${kind} ID 충돌: ${id}(${f}) — 다른 내용이 이미 있습니다. researcher에게 번호 대역을 나눠 주세요`);
+        const first = from.get(id);
+        if (first && !sameItem(first.item, item)) clashes.push(`${id}(${first.f} ↔ ${f})`);
+        if (first) continue;
+        from.set(id, { f, item });
+        const old = have.get(id);
+        if (old) {
+          if (sameItem(old, item)) continue;
+          if (update.includes(id)) {
+            merged[kind][merged[kind].indexOf(old)] = item;
+            have.set(id, item);
+            added.updated.push(id);
+          } else diffs.push({ id, f, cells: [...new Set([...Object.keys(old), ...Object.keys(item)])].filter((k) => !sameItem([old[k]], [item[k]])).map((k) => `${k}: ${cellText(old[k])} → ${cellText(item[k])}`) });
           continue;
         }
         have.set(id, item);
@@ -308,6 +326,16 @@ export function factsMerge(deck) {
       }
     }
   }
+  // 하나라도 걸리면 아무것도 쓰지 않는다 — 걸린 것을 한 번에 모두 알린다
+  const missing = update.filter((id) => !added.updated.includes(id) && !diffs.some((d) => d.id === id) && !clashes.some((c) => c.startsWith(`${id}(`)));
+  const msg = [];
+  if (clashes.length) msg.push(`번호 충돌 ${clashes.length}건: ${clashes.join(', ')} — 서로 다른 내용이 같은 번호를 씁니다. 한쪽 번호를 바꾸세요(질문마다 번호 대역을 나눔)`);
+  if (diffs.length) {
+    msg.push(`합친 뒤 내용이 바뀜 ${diffs.length}건(합본 → 질문 파일):`, ...diffs.flatMap((d) => [`  ${d.id} (${d.f})`, ...d.cells.map((c) => `    ${c}`)]));
+    msg.push(`질문 파일이 맞으면: deck facts merge --update ${[...added.updated, ...diffs.map((d) => d.id)].join(',')} · 합본이 맞으면 질문 파일을 고치세요`);
+  }
+  if (missing.length) msg.push(`바꿀 것이 없는 번호: ${missing.join(', ')}`);
+  if (msg.length) throw new Error(msg.join('\n'));
   const dump = (arr) => yaml.dump(arr, { lineWidth: 200, noRefs: true });
   fs.writeFileSync(p(dir, 'facts.yaml'), dump(merged.facts));
   fs.writeFileSync(p(dir, 'sources.yaml'), dump(merged.sources));

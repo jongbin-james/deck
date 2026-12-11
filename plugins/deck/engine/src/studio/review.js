@@ -49,5 +49,15 @@ export function draftAnswer(dir, review, rel) {
 }
 
 export function finalAnswer(dir, review, rel) {
-  return { answer: '고칠 곳이 있습니다', context: [`완성본(${review.version})에 남긴 의견(${rel}):\n${commentLines(dir, review)}`, importHint(rel, 1), '지금 파일은 그대로 두고 새 판을 만들어 「시안 확인」을 묻습니다.'].join('\n\n') };
+  return { answer: '고칠 곳이 있습니다', context: [`덱 decks/${path.basename(dir)}(현재 덱으로 지정됨)의 완성본(${review.version})에 남긴 의견(${rel}):\n${commentLines(dir, review)}`, importHint(rel, 1), '지금 파일은 그대로 두고 새 판을 만들어 「시안 확인」을 묻습니다.'].join('\n\n') };
+}
+
+/** 크게 보기 핀 하나 → Claude에게 바로 전할 말. 확인 질문을 기다리지 않고 지금 반영한다 */
+export function pinMessage(dir, review, rel) {
+  const [i] = reviewItems(dir, review);
+  const where = `${i.no}장${i.slide ? ` ${i.slide}` : ''}${i.target ? ` · 누른 곳 ${i.target.id}${i.target.text ? ` 「${i.target.text}」` : ''}` : ''}`;
+  return [
+    `덱 decks/${path.basename(dir)}의 ${review.version === 'work' ? '작업본' : review.version} 그림을 크게 보고 한 자리에 핀으로 단 의견입니다(${rel}, ${where}): 「${cut(i.text, 1500)}」`,
+    `바로 반영합니다 — deck feedback import ${rel} --types <copy|design|logic|fact 중 하나> 로 기록하고 deck-feedback 차례로 고친 뒤 작업본을 다시 그리고(deck render) 원장을 닫습니다. 닫을 때 쓴 말(--note)이 사용자 화면의 핀에 답으로 보이니 쉬운 말로 씁니다. 반영하지 않을 것이면 reject로 이유를 남깁니다.`,
+  ].join('\n');
 }

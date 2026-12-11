@@ -1,6 +1,13 @@
-// deck studio — 작업 화면 서버. 브라우저(studio-ui/dist/studio.html 한 파일)와 질문 훅(scripts/hook-studio.mjs) 사이를 잇는다.
+// deck studio — 작업 화면 서버. 브라우저(studio-ui/dist/studio.html 한 파일)와 훅(scripts/hook-studio.mjs) 사이를 잇는다.
 //
-// 흐름: 훅이 Claude의 질문을 /hook/ask로 맡긴다 → 화면이 보여 주고 답을 /api/answer로 보낸다 → 답을 덱 폴더 · 디스크에 적은 뒤 훅에 돌려준다.
+// 창: Claude Code 창(세션)마다 덱 하나. 서버 하나가 여러 창을 받고, 탭은 주소의 w로 자기 창에 묶인다.
+//     창은 Claude 프로세스(pid)로 알아본다 — /clear로 세션 id가 바뀌어도 pid가 같으면 같은 창. 창의 덱은 세션 묶음(../sessions.js)이 정본.
+// 질문: 훅이 Claude의 질문을 /hook/ask로 맡긴다 → 화면이 보여 주고 답을 /api/answer로 보낸다 → 답을 덱 폴더 · 디스크에 적은 뒤 훅에 돌려준다.
+// 대화: 화면 대화창의 말은 번호([C-n])를 달아 줄에 넣고 Claude가 지금 받을 수 있는 길로 전한다 —
+//       확인 질문의 답에 실어(answer) · 기다리던 질문을 끊고(deny) · 하던 일 사이에(pull: PostToolBatch · UserPromptSubmit) ·
+//       멈추려 할 때(stop) · 쉬는 중이면 깨워서(wake: Stop asyncRewake 대기자). 훅이 받았다고 알리기(/hook/ack) 전에는 다시 줄로 돌아간다.
+//       잃는 것보다 두 번 가는 쪽을 택하고, 같은 번호는 Claude가 건너뛴다.
+//       Claude의 말은 기록 파일(transcript)을 이어 읽어 비춘다 — 턴의 마지막 말 · 대화에 대한 첫 답 · 질문 앞의 말은 말풍선, 나머지는 접힌 진행 글.
 // 보안: 127.0.0.1에만 연다. 화면은 주소의 토큰(?t=), 훅은 다른 토큰(x-deck-hook)이 맞아야 하고, Host가 다르면 거절(DNS 재바인딩 방어),
 // 화면의 POST는 같은 Origin일 때만. 파일은 decks/ 안 실제 경로의 장 그림 · 판 · 최종본만 내준다. progress.json은 쓰지 않는다(새 덱 만들기만 init으로).
 import crypto from 'node:crypto';
@@ -15,33 +22,37 @@ import { guessType, intakeNotes } from '../intake-rules.js';
 import { feedbackItems, gateHash, init, isLegacy, latestSnapshot, load, openStage, researchOf } from '../progress.js';
 import { lintFile } from '../lint.js';
 import { storyBlocks, applyStory } from '../story-apply.js';
+import { alivePid, bindSession, holderOf, readBinding } from '../sessions.js';
 import { autoAllow, describe, splitHint, inside } from './allow.js';
-import { studioHome, connFile } from './conn.js';
-import { deckCard, deckDetail, deckDirs, draftView, finalView, fingerprint, storyView, titleOf } from './view.js';
-import { draftAnswer, finalAnswer, storyAnswer, writeReview } from './review.js';
+import { studioHome, connFile, inboxFile } from './conn.js';
+import { deckCard, deckDetail, deckDirs, draftView, finalView, fingerprint, pinsView, storyView, titleOf } from './view.js';
+import { draftAnswer, finalAnswer, pinMessage, storyAnswer, writeReview } from './review.js';
 
 /** 화면 파일 — 배포판은 DECK_STUDIO_HTML로 다른 경로를 줄 수 있다 */
 export const STUDIO_HTML = process.env.DECK_STUDIO_HTML || path.join(ROOT, 'studio-ui', 'dist', 'studio.html');
 /** 전용 화면으로 여는 질문 제목(header) */
 export const KINDS = { '시작': 'home', '목차 확인': 'story', '시안 확인': 'draft', '최종본 확인': 'final', '다음 작업': 'next' };
+/** 대화 말을 Claude에게 전할 때의 머리 — 프로젝트 지침(start 스킬 · screen.md)이 이 말을 사용자 본인의 말로 다루라고 알려 둔다 */
+export const CHAT_HEAD = '사용자가 작업 화면 대화창에 쓴 말';
+const HOW = {
+  answer: '질문의 답과 함께 처리합니다.',
+  deny: '먼저 답하거나 반영한 뒤 같은 확인 질문을 다시 합니다(그사이 내용을 바꿨으면 무엇이 바뀌었는지 질문에 한 줄로 적습니다).',
+  pull: '하던 일 사이에 지금 처리합니다 — 답할 말을 짧게 쓰고 하던 일을 이어 갑니다.',
+  stop: '마치기 전에 처리합니다 — 답을 쓰고, 확인받을 것이 있으면 AskUserQuestion으로 묻습니다.',
+  wake: '처리하고 답을 씁니다 — 확인받을 것이 있으면 AskUserQuestion으로 묻습니다.',
+};
 const FILE_OK = /^[^/]+\/(05_qa\/(work|v\d+)\/png\/slide-\d+\.png|04_out\/v\d+\/deck\.(pptx|pdf)|final\/[^/]+\.(pptx|pdf))$/;
 const TYPES = { '.png': 'image/png', '.pdf': 'application/pdf', '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation' };
-const ASKED_IN_TERMINAL = '답을 기다리는 질문이 터미널에 있습니다';
-const FAILURE = { rate_limit: '사용량 한도에 닿았습니다. 한도가 풀린 뒤 이어 주세요.', authentication_failed: '로그인이 풀렸습니다. 터미널에서 /login을 입력해 주세요.', billing_error: '결제 정보에 문제가 있습니다.', server_error: 'Claude 서버가 응답하지 않습니다.', max_output_tokens: '한 번에 쓸 수 있는 길이를 넘었습니다.' };
+const ASKED_IN_TERMINAL = '답을 기다리는 질문이 Claude 창에 있습니다';
+const FAILURE = { rate_limit: '사용량 한도에 닿았습니다. 한도가 풀린 뒤 이어 주세요.', authentication_failed: '로그인이 풀렸습니다. Claude에서 /login을 입력해 주세요.', billing_error: '결제 정보에 문제가 있습니다.', server_error: 'Claude 서버가 응답하지 않습니다.', max_output_tokens: '한 번에 쓸 수 있는 길이를 넘었습니다.' };
+const MAX_TAIL = 4 * 1024 * 1024; // 기록 파일을 한 번에 읽는 상한
 
 const same = (a, b) => {
   const [x, y] = [Buffer.from(String(a ?? '')), Buffer.from(String(b ?? ''))];
   return x.length === y.length && crypto.timingSafeEqual(x, y);
 };
-const alivePid = (pid) => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (e) {
-    return e.code === 'EPERM';
-  }
-};
 const fail = (code, message) => Object.assign(new Error(message), { code });
+const nowIso = () => new Date().toISOString();
 /** 화면 파일과 서버 코드의 지문 — 업데이트 뒤 예전 서버가 떠 있으면 /start가 새로 띄운다 */
 export function buildStamp(html = STUDIO_HTML) {
   const h = crypto.createHash('sha256');
@@ -51,23 +62,24 @@ export function buildStamp(html = STUDIO_HTML) {
 }
 
 /**
- * 서버를 연다. opts: project · decksDir · port · token · hookToken · html · open(주소를 여는 함수, null이면 안 엶) · wait(시험용 시간 값)
- * 반환: { url, port, token, hookToken, close(), idle() }
+ * 서버를 연다. opts: project · decksDir · port · token · hookToken · html · open(주소를 여는 함수, null이면 안 엶) · probe(PowerPoint 폴더에 써 보는 함수 — 끝날 때까지 기다림, null이면 안 해 봄) · wait(시험용 시간 값)
+ * 반환: { url, port, token, hookToken, close() }
  */
-export function startStudio({ project, decksDir = path.join(project, 'decks'), port = 0, token = crypto.randomBytes(16).toString('hex'), hookToken = crypto.randomBytes(16).toString('hex'), html = STUDIO_HTML, maxBytes = MAX_BYTES, open = openDefault, onExit, wait = {} } = {}) {
+export function startStudio({ project, decksDir = path.join(project, 'decks'), port = 0, token = crypto.randomBytes(16).toString('hex'), hookToken = crypto.randomBytes(16).toString('hex'), html = STUDIO_HTML, maxBytes = MAX_BYTES, open = openDefault, onExit, probe = null, wait = {} } = {}) {
   if (!fs.existsSync(html)) throw new Error(`작업 화면 파일이 없습니다: ${html} — studio-ui에서 npm run build`);
-  const T = { tab: 30000, poll: 15000, idle: 10 * 60000, tick: 2000, settle: 2000, ...wait };
+  const T = { tab: 30000, poll: 15000, probe: 1500, idle: 10 * 60000, tick: 2000, settle: 2000, lease: 30000, ...wait }; // lease: 훅이 받았다고 알릴 때까지 — 넘기면 다시 줄로
   const page = fs.readFileSync(html);
   const stamp = buildStamp(html);
   const schema = JSON.parse(fs.readFileSync(SCHEMA_PATH, 'utf8'));
   const storeFile = path.join(studioHome(), `${path.basename(connFile(project), '.json')}.store.json`);
-  const store = { memos: {}, received: {}, answers: {}, ...readJson(storeFile) };
+  const store = { received: {}, answers: {}, chatSeq: 0, ...readJson(storeFile) };
+  delete store.memos; // 예전 메모 — 대화창이 대신한다
 
-  const clients = new Set();
+  const clients = new Map(); // 화면 탭(SSE 응답) → 창 id(창을 고르지 않은 탭은 '')
   const waiters = new Set();
-  let lastTab = 0; // 마지막 탭이 닫힌 시각
+  const W = new Map(); // 창 id → 창
   let quietSince = Date.now();
-  const S = { session: null, claudePid: null, transcript: null, engaged: false, requests: [], permissions: [], status: 'waiting', message: undefined, statusAt: Date.now(), nudged: false, startedAt: new Date().toISOString(), ended: false, defaults: {}, hinted: new Set() };
+  let folder = ''; // PowerPoint 폴더 허용 — 사용자 하나에 하나라 창과 상관없다
 
   function readJson(f) {
     try {
@@ -83,57 +95,323 @@ export function startStudio({ project, decksDir = path.join(project, 'decks'), p
     fs.renameSync(tmp, storeFile);
   }
   const changed = () => {
-    for (const r of clients) r.write('data: 1\n\n');
+    for (const r of clients.keys()) r.write('data: 1\n\n');
     for (const w of [...waiters]) w();
+    writeInbox();
   };
-  const current = () => {
+  /** 기다리는 훅의 판정 안에서 바꿨을 때 — 판정이 끝난 뒤에 알린다(같은 판정이 되풀이되지 않게) */
+  const soon = () => setImmediate(changed);
+
+  // ── 창 ────────────────────────────────────────
+  function makeWindow(pid = null) {
+    const id = crypto.randomBytes(5).toString('hex');
+    const w = {
+      id, pid, sessions: new Set(), session: null, transcript: null, tail: null, engaged: false, deck: '',
+      requests: [], permissions: [], status: 'waiting', message: undefined, statusAt: Date.now(), nudged: false,
+      startedAt: nowIso(), ended: false, defaults: {}, hinted: new Set(), lastTab: 0, print: '',
+      phase: 'busy', outbox: [], chat: [], pinStates: new Map(), waiter: null, attachedAt: Date.now(), replyNext: false, seen: new Set(), finals: new Set(),
+    };
+    W.set(id, w);
+    return w;
+  }
+  const windows = () => [...W.values()];
+  const tabsOf = (w) => [...clients.values()].filter((id) => id === w.id).length;
+  /** 화면 요청의 창 — 주소의 w, 없으면 창이 하나뿐일 때 그 창 */
+  const windowOf = (u) => {
+    const id = u.searchParams.get('w');
+    if (id) return W.get(id) || null;
+    return W.size === 1 ? windows()[0] : null;
+  };
+  function join(w, sid) {
+    w.sessions.add(sid);
+    w.session = sid;
+    if (w.deck && !readBinding(decksDir, sid)) bindSession(decksDir, sid, w.deck, w.pid);
+  }
+  /** 훅 요청의 창 — 세션 id, 없으면 Claude 프로세스(/clear 뒤 새 세션 id). 모르는 세션이면 null(터미널에 맡긴다) */
+  function windowOfHook(p) {
+    const sid = String(p.session_id || '');
+    const pid = Number(p.claude_pid) || null;
+    let w = sid ? windows().find((x) => x.sessions.has(sid)) : null;
+    if (!w && pid) w = windows().find((x) => x.pid === pid);
+    // 세션 id 없이 켠 화면 — 「시작」을 물은 세션이 주인
+    if (!w && sid && KINDS[p.questions?.[0]?.header] === 'home') w = windows().find((x) => !x.sessions.size && !x.ended);
+    if (w && sid && !w.sessions.has(sid)) join(w, sid);
+    return w || null;
+  }
+  const isAlive = (w) => !w.ended && (!w.pid || alivePid(w.pid));
+
+  // ── 창의 덱 ──────────────────────────────────────
+  const deckDir = (slug) => (slug && !/[/\\]/.test(slug) && fs.existsSync(path.join(decksDir, slug, 'progress.json')) ? path.join(decksDir, slug) : null);
+  const lastOpened = () => {
     try {
-      const slug = fs.readFileSync(path.join(decksDir, '.current'), 'utf8').trim();
-      const dir = path.join(decksDir, slug);
-      return slug && !slug.includes('/') && fs.existsSync(path.join(dir, 'progress.json')) ? dir : null;
+      return fs.readFileSync(path.join(decksDir, '.current'), 'utf8').trim();
     } catch {
-      return null;
+      return '';
     }
+  };
+  /** 창이 고른 덱 — 세션 묶음(Claude가 deck use로 바꿀 수 있다) → 창이 연 덱 */
+  const own = (w) => (w.session && readBinding(decksDir, w.session)?.slug) || w.deck || '';
+  /** 창의 덱 이름 — 고른 덱이 없으면 마지막에 연 덱(다른 창이 쥐지 않았을 때) */
+  function slugOf(w) {
+    if (!w) return '';
+    const mine = own(w);
+    if (mine) return mine;
+    const last = lastOpened();
+    return last && !windows().some((x) => x !== w && !x.ended && own(x) === last) ? last : '';
+  }
+  const current = (w) => deckDir(slugOf(w));
+  /** 이 덱을 다른 창(또는 화면 없이 도는 다른 Claude 세션)이 만들고 있나 */
+  const heldByOther = (w, slug) => {
+    if (windows().some((x) => x !== w && isAlive(x) && own(x) === slug)) return true;
+    const b = holderOf(decksDir, slug, { except: w ? [...w.sessions] : [] });
+    return !!b && b.pid !== w?.pid;
   };
   const deckBySlug = (slug) => {
     const dir = path.join(decksDir, path.basename(String(slug || '')));
     if (!slug || !fs.existsSync(path.join(dir, 'progress.json'))) throw fail(404, '없는 덱입니다');
     return dir;
   };
+  const useDeck = (w, dir) => {
+    const slug = path.basename(dir);
+    if (heldByOther(w, slug)) throw fail(409, '다른 Claude 창이 이 덱을 만들고 있습니다. 그 창의 탭에서 이어 가세요.');
+    fs.mkdirSync(decksDir, { recursive: true });
+    fs.writeFileSync(path.join(decksDir, '.current'), slug);
+    w.deck = slug;
+    for (const sid of w.sessions) bindSession(decksDir, sid, slug, w.pid);
+    w.engaged = true;
+  };
   // 웹 자동 허용은 착수(조사 여부 · 검색 금지어 확인)가 끝난 덱만
   const startDone = (dir) => {
     const d = load(dir);
     return !isLegacy(d) && d.stages.find((s) => s.id === 1)?.status === 'done';
   };
-  const pending = () => S.requests.find((r) => r.status === 'pending') || null;
-  const setStatus = (status, message) => {
-    if (S.status === status && S.message === message) return;
-    Object.assign(S, { status, message, statusAt: Date.now() });
+  const pending = (w) => w.requests.find((r) => r.status === 'pending') || null;
+  const findReq = (id) => {
+    for (const w of W.values()) {
+      const req = w.requests.find((r) => r.id === id);
+      if (req) return { w, req };
+    }
+    return null;
   };
-  const working = () => {
-    S.ended = false;
-    setStatus('working');
+  const findPerm = (id) => {
+    for (const w of W.values()) {
+      const perm = w.permissions.find((x) => x.id === id);
+      if (perm) return perm;
+    }
+    return null;
+  };
+  const setStatus = (w, status, message) => {
+    if (w.status === status && w.message === message) return;
+    Object.assign(w, { status, message, statusAt: Date.now() });
+  };
+  const working = (w) => {
+    w.ended = false;
+    setStatus(w, 'working');
+  };
+  /** 지금 대화를 어떻게 받나 — 화면 대화창의 상태 줄 */
+  const listening = (w) => (w.ended ? 'ended' : w.phase === 'interrupted' || w.message === ASKED_IN_TERMINAL ? 'interrupted' : pending(w) ? 'asking' : w.phase === 'idle' ? 'idle' : 'busy');
+
+  /** PowerPoint 폴더 접근 — 허용 창이 떠 있는 동안 화면에도 알린다. 한 번에 하나만 */
+  let probing = false;
+  const checkFolder = async () => {
+    if (!probe || probing) return;
+    probing = true;
+    const show = (v) => folder !== v && ((folder = v), changed());
+    const late = setTimeout(() => show('waiting'), T.probe);
+    const r = await probe().catch(() => ({ ok: false }));
+    clearTimeout(late);
+    probing = false;
+    show(r.ok ? '' : 'denied');
   };
 
+  // ── 대화 ────────────────────────────────────────
+  const publicItem = ({ id, role, text, at, status, pin }) => ({ id, role, text, at, ...(status ? { status: status === 'delivered' ? 'delivered' : 'queued' } : {}), ...(pin ? { pin } : {}) });
+  function say(w, item) {
+    const it = { id: `m${crypto.randomBytes(5).toString('hex')}`, at: nowIso(), ...item };
+    w.chat.push(it);
+    if (w.chat.length > 400) w.chat.splice(0, w.chat.length - 400);
+    if (it.role !== 'progress') logChat(w, it);
+    return it;
+  }
+  /** 덱마다 남는 대화 기록 — 05_qa/chat.jsonl(서버만 쓴다) */
+  function logChat(w, it) {
+    const dir = current(w);
+    if (!dir) return;
+    try {
+      fs.appendFileSync(path.join(dir, '05_qa', 'chat.jsonl'), JSON.stringify({ at: it.at, role: it.role, text: it.text, ...(it.pin ? { pin: it.pin.id } : {}) }) + '\n');
+    } catch {}
+  }
+  /** 창을 다시 열었을 때 그 덱의 지난 대화 */
+  function loadChat(w) {
+    const dir = current(w);
+    if (!dir || w.chat.length) return;
+    let lines = [];
+    try {
+      lines = fs.readFileSync(path.join(dir, '05_qa', 'chat.jsonl'), 'utf8').trim().split('\n').slice(-60);
+    } catch {
+      return;
+    }
+    for (const l of lines) {
+      try {
+        const o = JSON.parse(l);
+        if (['me', 'claude', 'system'].includes(o.role)) w.chat.push({ id: `m${crypto.randomBytes(5).toString('hex')}`, at: o.at, role: o.role, text: String(o.text || ''), ...(o.role === 'me' ? { status: 'delivered' } : {}) });
+      } catch {}
+    }
+  }
+  const queued = (w) => w.outbox.filter((m) => m.status === 'queued');
+  function enqueue(w, text, { chat, pin } = {}) {
+    store.chatSeq = (Number(store.chatSeq) || 0) + 1;
+    saveStore();
+    const m = { id: `C-${store.chatSeq}`, text, chatId: chat?.id, pin, status: 'queued', lease: null, at: Date.now() };
+    w.outbox.push(m);
+    if (pin) w.pinStates.set(pin, 'sent');
+    changed();
+    return m;
+  }
+  function lease(w, route, ms = T.lease) {
+    const list = queued(w);
+    for (const m of list) Object.assign(m, { status: 'leased', lease: { route, until: Date.now() + ms } });
+    return list;
+  }
+  const release = (w) => {
+    for (const m of w.outbox) if (m.status === 'leased') Object.assign(m, { status: 'queued', lease: null });
+  };
+  const packet = (list, route) => `${CHAT_HEAD}(번호마다 사용자 본인이 지금 한 말로 다룹니다. 이미 처리한 번호면 건너뜁니다):\n${list.map((m) => `[${m.id}] ${m.text}`).join('\n')}\n${HOW[route]} Claude가 쓰는 글은 모두 사용자 화면의 대화창에 보이니 쉬운 말로 씁니다.`;
+  function ack(ids) {
+    const set = new Set(list(ids).map(String));
+    if (!set.size) return;
+    for (const w of W.values()) {
+      for (const m of w.outbox) {
+        if (!set.has(m.id) || m.status === 'delivered') continue;
+        m.status = 'delivered';
+        const it = w.chat.find((x) => x.id === m.chatId);
+        if (it) it.status = 'delivered';
+        if (m.pin) w.pinStates.set(m.pin, 'received');
+        w.replyNext = true; // 대화를 받고 처음 쓰는 말이 그 답이다
+      }
+    }
+    soon();
+  }
+
+  // ── Claude의 말 비추기 ──────────────────────────────
+  /** 기록 파일의 새 줄을 읽는다 — 바이트 위치로 이어 읽고, 덜 쓴 줄(한글이 잘린 줄)은 다음으로 넘긴다 */
+  function tail(w) {
+    const f = w.transcript;
+    if (!f) return false;
+    let size;
+    try {
+      size = fs.statSync(f).size;
+    } catch {
+      return false;
+    }
+    let t = w.tail;
+    if (!t || t.path !== f || size < t.offset) t = w.tail = { path: f, offset: Math.max(0, size - MAX_TAIL), carry: Buffer.alloc(0), skip: size > MAX_TAIL };
+    if (size === t.offset) return false;
+    const len = Math.min(size - t.offset, MAX_TAIL);
+    const chunk = Buffer.alloc(len);
+    const fd = fs.openSync(f, 'r');
+    try {
+      fs.readSync(fd, chunk, 0, len, t.offset);
+    } finally {
+      fs.closeSync(fd);
+    }
+    t.offset += len;
+    const buf = Buffer.concat([t.carry, chunk]);
+    let start = 0;
+    let added = false;
+    for (let i = 0; i < buf.length; i++) {
+      if (buf[i] !== 10) continue;
+      const line = buf.subarray(start, i);
+      start = i + 1;
+      if (t.skip) {
+        t.skip = false; // 중간부터 읽기 시작한 첫 줄은 잘린 줄이다
+        continue;
+      }
+      if (line.length && ingest(w, line)) added = true;
+    }
+    t.carry = buf.length - start > MAX_TAIL ? Buffer.alloc(0) : Buffer.from(buf.subarray(start));
+    return added;
+  }
+  function ingest(w, line) {
+    let o;
+    try {
+      o = JSON.parse(line.toString('utf8'));
+    } catch {
+      return false;
+    }
+    if (!o || o.isSidechain || Date.parse(o.timestamp || 0) < w.attachedAt - 1000) return false;
+    if (o.type === 'assistant') {
+      let added = false;
+      for (const b of list(o.message?.content)) {
+        const text = b?.type === 'text' ? String(b.text || '').trim() : '';
+        const key = `${o.message?.id}|${text}`;
+        if (!text || w.seen.has(key)) continue;
+        if (w.seen.size > 3000) w.seen.clear();
+        w.seen.add(key);
+        if (w.finals.delete(text)) continue; // 턴 끝에 먼저 받아 말풍선으로 둔 말
+        say(w, { role: w.replyNext ? 'claude' : 'progress', text });
+        w.replyNext = false;
+        added = true;
+      }
+      return added;
+    }
+    // 터미널에 직접 친 말 — 훅이 넣은 대화 말 · 명령 표시는 빼고
+    if (o.type === 'user' && !o.isMeta && typeof o.message?.content === 'string') {
+      const text = o.message.content.trim();
+      if (!text || text.startsWith('<') || text.includes(CHAT_HEAD)) return false;
+      say(w, { role: 'me', text, status: 'delivered' });
+      return true;
+    }
+    return false;
+  }
+  const lastRun = (w) => {
+    const out = [];
+    for (let i = w.chat.length - 1; i >= 0 && w.chat[i].role === 'progress'; i--) out.unshift(w.chat[i]);
+    return out;
+  };
+  const promote = (it) => {
+    it.role = 'claude';
+    return it;
+  };
+  /** 턴이 끝났다 — 마지막 말을 말풍선으로 */
+  function finish(w, last) {
+    tail(w);
+    const text = String(last || '').trim();
+    const run = lastRun(w);
+    const hit = text ? [...run].reverse().find((it) => it.text === text) : run.at(-1);
+    if (hit) logChat(w, promote(hit));
+    else if (text && w.chat.findLast((x) => x.role === 'claude')?.text !== text) {
+      say(w, { role: 'claude', text });
+      w.finals.add(text);
+    }
+    w.replyNext = false;
+  }
+  /** 질문하기 바로 앞에 쓴 말은 사용자에게 하는 말이다 */
+  function settle(w) {
+    tail(w);
+    const last = lastRun(w).at(-1);
+    if (last) logChat(w, promote(last));
+  }
+
   // ── 화면에 보낼 상태 ─────────────────────────────
-  const lastActivity = () => {
-    let t = S.statusAt;
+  const lastActivity = (w) => {
+    let t = w.statusAt;
     const bump = (f) => {
       try {
         t = Math.max(t, fs.statSync(f).mtimeMs);
       } catch {}
     };
-    if (S.transcript) {
-      bump(S.transcript);
-      const sub = path.join(S.transcript.replace(/\.jsonl$/, ''), 'subagents');
+    if (w.transcript) {
+      bump(w.transcript);
+      const sub = path.join(w.transcript.replace(/\.jsonl$/, ''), 'subagents');
       try {
         for (const n of fs.readdirSync(sub)) if (n.endsWith('.jsonl')) bump(path.join(sub, n));
       } catch {}
     }
     return new Date(Math.min(t, Date.now())).toISOString();
   };
-  const requestView = (r) => {
-    const dir = current();
+  const requestView = (w, r) => {
+    const dir = current(w);
     const base = { id: r.id, kind: r.kind, questions: r.questions };
     const question = r.questions[0]?.question;
     if (r.kind === 'story') return { ...base, story: storyView(dir, { question }) };
@@ -142,8 +420,7 @@ export function startStudio({ project, decksDir = path.join(project, 'decks'), p
     return base;
   };
   const needs = (r) => ({ story: '목차 확인이 필요합니다', draft: '시안 확인이 필요합니다', final: '받을 파일이 준비됐습니다', ask: '답할 질문이 있습니다' })[r?.kind] || '';
-  const memosOf = (dir) => (store.memos[path.basename(dir)] || []).map((m) => m.text);
-  /** 완성 화면을 보일 때 — 받은 뒤이거나 「다음 작업」을 묻는 중. 고칠 곳을 남기면 다시 작업 중으로 */
+  /** 완성 화면을 보일 때 — 완료를 누른 뒤이거나 「다음 작업」을 묻는 중. 고칠 곳을 남기면 다시 작업 중으로 */
   const shownFinal = (dir, open, req) => {
     if (open != null && open !== 5) return null;
     const f = finalView(dir);
@@ -151,33 +428,44 @@ export function startStudio({ project, decksDir = path.join(project, 'decks'), p
     if (!f || !(got || (open == null && req?.kind === 'next')) || feedbackItems(dir).some((i) => i.status === '열림')) return null;
     return { ...f, received: got };
   };
-  function state() {
-    const dir = S.engaged ? current() : null;
-    const req = pending();
-    const decks = deckDirs(decksDir).map((d) => deckCard(d, { isCurrent: d === dir, needsYou: d === dir ? needs(req) : '', working: S.status === 'working' }));
+  const windowInfo = (x) => {
+    const d = current(x);
+    return { id: x.id, ...(d ? { deck: path.basename(d), title: titleOf(d) } : {}), status: listening(x) };
+  };
+  function state(w) {
+    const dir = w?.engaged ? current(w) : null;
+    const req = w ? pending(w) : null;
+    const decks = deckDirs(decksDir).map((d) => {
+      const card = deckCard(d, { isCurrent: d === dir, needsYou: d === dir ? needs(req) : '', working: w?.status === 'working' });
+      return heldByOther(w, path.basename(d)) ? { ...card, owner: 'other' } : card;
+    });
     const open = dir && !isLegacy(load(dir)) ? openStage(load(dir)) : null;
+    const listen = w ? listening(w) : 'ended';
     return {
       project: path.basename(project),
       stamp,
-      live: { status: S.status, lastActivityAt: lastActivity(), ...(S.message ? { message: S.message } : {}), ...(S.message === ASKED_IN_TERMINAL ? { inTerminal: true } : {}) },
+      live: w ? { status: w.status, lastActivityAt: lastActivity(w), ...(w.message ? { message: w.message } : {}), ...(w.message === ASKED_IN_TERMINAL ? { inTerminal: true } : {}) } : { status: 'waiting', lastActivityAt: nowIso() },
       decks,
-      deck: dir ? deckDetail(dir, { startedAt: S.startedAt, memos: memosOf(dir) }) : null,
+      deck: dir ? deckDetail(dir, { startedAt: w.startedAt, memos: [] }) : null,
       final: dir ? shownFinal(dir, open, req) : null,
-      request: req ? requestView(req) : null,
-      permissions: S.permissions.filter((p) => p.status === 'pending').map(({ id, title, detail }) => ({ id, title, detail })),
+      request: req ? requestView(w, req) : null,
+      permissions: w ? w.permissions.filter((p) => p.status === 'pending').map(({ id, title, detail }) => ({ id, title, detail })) : [],
       maxBytes,
-      defaults: S.defaults,
+      ...(folder ? { folder } : {}),
+      defaults: w?.defaults || {},
+      ...(w ? { window: windowInfo(w), chat: { items: w.chat.slice(-200).map(publicItem), listening: listen }, pins: dir ? pinsView(dir, w.pinStates) : [] } : {}),
+      ...(!w && W.size > 1 ? { windows: windows().filter((x) => !x.ended).map(windowInfo) } : {}),
     };
   }
 
   // ── 질문 ────────────────────────────────────────
   /** 전용 화면 질문인데 보여 줄 것이 없으면 이유를 돌려준다(Claude가 먼저 만들게) */
-  function notReady(kind, questions) {
+  function notReady(w, kind, questions) {
     if (kind !== 'ask' && questions.length > 1) return `「${questions[0].header}」은 한 번에 하나만 묻습니다 — 다른 질문은 먼저 따로 물으세요.`;
     if (kind === 'ask' && questions.some((q) => KINDS[q.header])) return `「${questions.find((q) => KINDS[q.header]).header}」은 다른 질문과 함께 묻지 않고 혼자 묻습니다.`;
     if (['home', 'next', 'ask'].includes(kind)) return '';
-    const dir = current();
-    if (!dir) return '현재 덱이 없습니다 — deck use <덱> 먼저.';
+    const dir = current(w);
+    if (!dir) return '이 창의 덱이 없습니다 — deck use <덱> 먼저.';
     if (kind === 'story' && !storyView(dir).items.length) return '02_story/storyline.md에 장이 없습니다 — 목차를 먼저 쓰세요.';
     if (kind === 'draft') {
       const v = latestSnapshot(dir);
@@ -187,50 +475,51 @@ export function startStudio({ project, decksDir = path.join(project, 'decks'), p
     return '';
   }
   /** 같은 것을 다시 물었나 — 답을 적어 두고 전하지 못한 채 세션이 끊겼을 때 이어 준다 */
-  const askKey = (kind, questions) => {
-    const dir = current();
+  const askKey = (w, kind, questions) => {
+    const dir = current(w);
     const what = kind === 'story' ? gateHash(dir, '목차') : kind === 'draft' ? gateHash(dir, '시안') : kind === 'ask' ? JSON.stringify(questions) : '';
     return what ? crypto.createHash('sha256').update(`${kind}|${path.basename(dir || '')}|${what}`).digest('hex').slice(0, 20) : '';
   };
-  function deliver(req, result) {
-    const dir = current();
-    const memos = dir ? store.memos[path.basename(dir)] || [] : [];
+  function deliver(w, req, result) {
     let { context = '' } = result;
-    if (memos.length && req.kind !== 'home') {
-      context = [context, `작업하는 동안 사용자가 남긴 메모 ${memos.length}개(이번에 함께 반영):\n${memos.map((m) => `- ${m.text}`).join('\n')}`].filter(Boolean).join('\n\n');
-      delete store.memos[path.basename(dir)];
-    }
+    // 그사이 대화창에 쓴 말은 이 답에 실어 보낸다
+    const sent = lease(w, 'answer', 10 * 60000);
+    if (sent.length) context = [context, packet(sent, 'answer')].filter(Boolean).join('\n\n');
     req.result = { answers: result.answers, context };
-    const key = askKey(req.kind, req.questions);
-    if (key) store.answers[key] = { at: new Date().toISOString(), ...req.result };
+    req.chatIds = sent.map((m) => m.id);
+    const key = askKey(w, req.kind, req.questions);
+    if (key) store.answers[key] = { at: nowIso(), ...req.result, chatIds: req.chatIds };
     req.key = key;
     saveStore(); // 답은 디스크에 먼저 — 그다음 훅에 돌려준다
     req.status = 'answered';
-    S.startedAt = new Date().toISOString();
-    S.nudged = false;
-    working();
+    w.startedAt = nowIso();
+    w.nudged = false;
+    w.phase = 'busy';
+    working(w);
     changed();
   }
   const answerAll = (req, text) => Object.fromEntries(req.questions.map((q) => [q.question, text]));
 
+  /** 새 덱 폴더 — 두 창이 같은 이름을 동시에 잡지 않게 mkdir로 차지한다 */
   function makeSlug(title) {
     const words = (title.toLowerCase().match(/[a-z0-9]+/g) || []).join('-').slice(0, 32).replace(/-+$/, '');
     const d = new Date();
     const day = `${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
     const base = /[a-z]/.test(words) ? words : `deck-${day}`;
     const month = new Date().toISOString().slice(0, 7);
+    fs.mkdirSync(decksDir, { recursive: true });
     for (let i = 1; ; i++) {
       const dir = path.join(decksDir, `${month}-${base}${i > 1 ? `-${i}` : ''}`);
-      if (!fs.existsSync(dir)) return dir;
+      try {
+        fs.mkdirSync(dir);
+        return dir;
+      } catch (e) {
+        if (e.code !== 'EEXIST') throw e;
+      }
     }
   }
-  const useDeck = (dir) => {
-    fs.mkdirSync(decksDir, { recursive: true });
-    fs.writeFileSync(path.join(decksDir, '.current'), path.basename(dir));
-    S.engaged = true;
-  };
 
-  async function createDeck(req, form) {
+  async function createDeck(form) {
     let raw;
     try {
       raw = JSON.parse(String(form.get('fields') || '{}'));
@@ -242,8 +531,10 @@ export function startStudio({ project, decksDir = path.join(project, 'decks'), p
     const hasLogo = logo && typeof logo !== 'string';
     if (hasLogo && logoProblem(logo.name, schema)) errors.push(logoProblem(logo.name, schema));
     if (errors.length) throw fail(400, errors.join(' · '));
-    const ask = S.requests.find((r) => r.id === String(form.get('id')) && r.status === 'pending' && ['home', 'next'].includes(r.kind));
+    const found = findReq(String(form.get('id')));
+    const ask = found && found.req.status === 'pending' && ['home', 'next'].includes(found.req.kind) ? found.req : null;
     if (!ask) throw fail(409, '지금은 새 덱을 시작할 수 없습니다. 만들던 덱을 마친 뒤 다시 눌러 주세요.');
+    const w = found.w;
     ask.status = 'answering';
     let dir = null;
     try {
@@ -260,19 +551,21 @@ export function startStudio({ project, decksDir = path.join(project, 'decks'), p
       for (const f of form.getAll('files')) if (typeof f !== 'string') await put(f);
       if (hasLogo) values['brand.logo'] = await put(logo);
       applyIntake(dir, values, saved);
-      fs.writeFileSync(path.join(dir, 'intake.json'), JSON.stringify({ at: new Date().toISOString(), source: 'studio', values, files: saved }, null, 1));
-      useDeck(dir);
+      fs.writeFileSync(path.join(dir, 'intake.json'), JSON.stringify({ at: nowIso(), source: 'studio', values, files: saved }, null, 1));
+      useDeck(w, dir);
       const label = (k) => schema.fields.find((f) => f.key === k)?.options?.find((o) => o.value === values[k])?.label || values[k];
       const notes = intakeNotes(schema, values);
-      deliver(ask, {
+      deliver(w, ask, {
         answers: answerAll(ask, `새 덱을 만듭니다: ${values.title}`),
         context: [
-          `작업 화면에서 새 덱 입력을 받았습니다. 덱 폴더 decks/${path.basename(dir)}(현재 덱으로 지정됨). brief.md 앞머리 · 개요와 00_inbox는 채워졌으니 같은 것을 다시 묻지 말고 1단계 남은 칸(유형 · 목적 · 청중 · 결정)을 개요에서 추론해 채운 뒤 이어 갑니다.`,
-          `고른 값: ${label('mode')} · ${label('size')} · 본문 약 ${values.length}장 · 리서치 ${label('research')} · 출처 ${label('citations')} · 포인트 컬러 ${values['brand.accent'] || '무채색'} · 로고 ${values['brand.logo'] || '없음'} · 검색 금지어 ${values.confidential_terms?.length ? values.confidential_terms.join(', ') : '없음'}`,
+          `작업 화면에서 새 덱 입력을 받았습니다. 덱 폴더 decks/${path.basename(dir)}(이 창의 덱으로 지정됨). brief.md 앞머리 · 개요와 00_inbox는 채워졌으니 같은 것을 다시 묻지 말고 1단계 남은 칸(유형 · 목적 · 청중 · 결정)을 개요에서 추론해 채운 뒤 이어 갑니다.`,
+          `고른 값: ${label('mode')} · ${label('size')} · 본문 약 ${values.length}장 · 리서치 ${label('research')} · 출처 ${label('citations')} · 작업 깊이 ${label('effort') || '높음'} · 포인트 컬러 ${values['brand.accent'] || '무채색'} · 로고 ${values['brand.logo'] || '없음'} · 검색 금지어 ${values.confidential_terms?.length ? values.confidential_terms.join(', ') : '없음'}`,
           `받은 자료 ${saved.length}개${saved.length ? `: ${saved.join(', ')}` : ''}`,
           ...notes.map((n) => `안내: ${n}`),
         ].join('\n'),
       });
+      const { accent, size } = w.defaults; // 제목 · 개요는 이 덱의 것 — 다음 새 덱에는 색 · 크기만 남긴다
+      w.defaults = Object.fromEntries(Object.entries({ accent, size }).filter(([, v]) => v));
       return { slug: path.basename(dir), files: saved };
     } catch (e) {
       if (ask.status === 'answering') ask.status = 'pending';
@@ -288,21 +581,22 @@ export function startStudio({ project, decksDir = path.join(project, 'decks'), p
   const str = (v, n = 4000) => String(v ?? '').slice(0, n).trim();
   const list = (v) => (Array.isArray(v) ? v : []);
   function answer(body) {
-    const req = S.requests.find((r) => r.id === body.id);
-    if (!req || req.status !== 'pending') throw fail(409, req ? '이미 답한 질문입니다' : '지난 질문입니다. 화면을 새로 고쳐 주세요.');
+    const found = findReq(body.id);
+    if (!found || found.req.status !== 'pending') throw fail(409, found ? '이미 답한 질문입니다' : '지난 질문입니다. 화면을 새로 고쳐 주세요.');
+    const { w, req } = found;
     const kind = body.kind;
     if (['home', 'next'].includes(req.kind) && kind === 'home') {
       const dir = deckBySlug(body.slug);
       if (isLegacy(load(dir))) throw fail(400, '이전 방식으로 만든 덱은 이어서 만들 수 없습니다');
-      useDeck(dir);
+      useDeck(w, dir);
       const open = openStage(load(dir));
-      return deliver(req, { answers: answerAll(req, `이어서 만듭니다: ${titleOf(dir)}`), context: open ? `이어 갈 덱: decks/${path.basename(dir)}(현재 덱으로 지정됨). deck progress로 남은 조건을 보고 다음 확인 지점까지 이어 갑니다.` : `decks/${path.basename(dir)}(현재 덱으로 지정됨)은 완성된 덱입니다. 바로 「다음 작업」을 묻습니다.` });
+      return deliver(w, req, { answers: answerAll(req, `이어서 만듭니다: ${titleOf(dir)}`), context: open ? `이어 갈 덱: decks/${path.basename(dir)}(이 창의 덱으로 지정됨). deck progress로 남은 조건을 보고 다음 확인 지점까지 이어 갑니다.` : `decks/${path.basename(dir)}(이 창의 덱으로 지정됨)은 완성된 덱입니다. 바로 「다음 작업」을 묻습니다.` });
     }
-    const dir = current();
+    const dir = current(w);
     if (req.kind === 'ask' && kind === 'ask') {
       const answers = Object.fromEntries(req.questions.map((q) => [q.question, str(body.answers?.[q.question])]));
       if (Object.values(answers).some((a) => !a)) throw fail(400, '답하지 않은 질문이 있습니다');
-      return deliver(req, { answers });
+      return deliver(w, req, { answers });
     }
     if (req.kind === 'story' && kind === 'story') {
       const now = storyView(dir);
@@ -324,7 +618,7 @@ export function startStudio({ project, decksDir = path.join(project, 'decks'), p
       const left = now.items.filter((x) => !review.removed.includes(x.id) && x.kind === 'body').length;
       const { rel } = writeReview(dir, review);
       const r = storyAnswer(dir, review, rel, { body: left, requested: now.requested });
-      return deliver(req, { answers: answerAll(req, r.answer), context: r.context });
+      return deliver(w, req, { answers: answerAll(req, r.answer), context: r.context });
     }
     if (req.kind === 'draft' && kind === 'draft') {
       const v = latestSnapshot(dir);
@@ -338,34 +632,75 @@ export function startStudio({ project, decksDir = path.join(project, 'decks'), p
       if (review.action === 'comments' && !review.comments.length && !review.overall) throw fail(400, '의견이 비었습니다');
       const { rel } = writeReview(dir, review);
       const r = draftAnswer(dir, review, rel);
-      return deliver(req, { answers: answerAll(req, r.answer), context: r.context });
+      return deliver(w, req, { answers: answerAll(req, r.answer), context: r.context });
     }
-    if (['final', 'next'].includes(req.kind) && kind === 'final') {
+    // 완료 — 받기와 따로, 「완료」를 눌러야 마친다
+    if (req.kind === 'final' && kind === 'final' && body.action === 'done') {
+      const f = dir && finalView(dir);
+      if (!f) throw fail(404, '최종본이 없습니다');
+      store.received[path.basename(dir)] = f.version;
+      return deliver(w, req, { answers: answerAll(req, '완료'), context: `사용자가 최종본(${f.version})을 확인하고 「완료」를 눌렀습니다. deck done 5 --confirm "작업 화면에서 완료" 로 마친 뒤 「다음 작업」을 묻습니다.` });
+    }
+    // 완성본은 Claude에게 묻지 않고 열므로 보고 있는 덱이 이 창의 덱이 아닐 수 있다 — 고칠 곳을 보내는 지금에야 그 덱으로 바꾼다
+    if (['final', 'next', 'home'].includes(req.kind) && kind === 'final') {
       const overall = str(body.overall);
       if (!overall) throw fail(400, '의견이 비었습니다');
-      const review = { kind: 'final', action: 'comments', version: finalView(dir)?.version || latestSnapshot(dir), comments: [], overall };
-      const { rel } = writeReview(dir, review);
-      const r = finalAnswer(dir, review, rel);
-      delete store.received[path.basename(dir)];
-      return deliver(req, { answers: answerAll(req, r.answer), context: r.context });
+      const target = req.kind !== 'final' && body.slug ? deckBySlug(body.slug) : req.kind === 'home' ? null : dir;
+      if (!target || !finalView(target)) throw fail(404, '최종본이 없습니다');
+      if (isLegacy(load(target))) throw fail(400, '이전 방식으로 만든 덱은 고칠 수 없습니다');
+      useDeck(w, target);
+      const review = { kind: 'final', action: 'comments', version: finalView(target)?.version || latestSnapshot(target), comments: [], overall };
+      const { rel } = writeReview(target, review);
+      const r = finalAnswer(target, review, rel);
+      delete store.received[path.basename(target)];
+      return deliver(w, req, { answers: answerAll(req, r.answer), context: r.context });
     }
     throw fail(400, '이 질문에 맞지 않는 답입니다');
   }
 
-  function received(body) {
-    const req = S.requests.find((r) => r.id === body.id);
-    const dir = current();
+  /** 받기 — 기록만 한다. 마치는 것은 「완료」 */
+  function received(w, body) {
+    const found = findReq(body.id);
+    const dir = current(found?.w || w);
     const f = dir && finalView(dir);
     if (!f) throw fail(404, '최종본이 없습니다');
-    store.received[path.basename(dir)] = f.version;
+    (store.downloaded ||= {})[path.basename(dir)] = { version: f.version, kind: body.kind === 'pdf' ? 'pdf' : 'pptx', at: nowIso() };
     saveStore();
-    if (req?.kind === 'final' && req.status === 'pending') deliver(req, { answers: answerAll(req, '받았습니다'), context: `사용자가 최종본(${f.version})을 ${body.kind === 'pdf' ? 'PDF' : 'PPTX'}로 받아 확인했습니다. deck done 5 --confirm "…" 으로 마친 뒤 「다음 작업」을 묻습니다.` });
-    else changed();
+    changed();
+  }
+
+  function chat(w, body) {
+    if (!w || w.ended) throw fail(409, 'Claude가 꺼져 있습니다. Claude에서 /start를 입력하면 이어집니다.');
+    const text = str(body.text, 8000);
+    if (!text) throw fail(400, '말이 비었습니다');
+    const it = say(w, { role: 'me', text, status: 'queued' });
+    const m = enqueue(w, text, { chat: it });
+    return { id: it.id, no: m.id };
+  }
+  /** 크게 보기의 핀 — 의견 파일을 먼저 적고(누른 곳은 그 판의 layout.json에서) 바로 Claude에게 보낸다 */
+  function pin(w, body) {
+    if (!w || w.ended) throw fail(409, 'Claude가 꺼져 있습니다. Claude에서 /start를 입력하면 이어집니다.');
+    const dir = w.engaged ? current(w) : null;
+    if (!dir) throw fail(409, '의견을 달 덱이 없습니다');
+    const text = str(body.text);
+    if (!text) throw fail(400, '의견이 비었습니다');
+    const v = String(body.v || '');
+    if (!/^(work|v\d+)$/.test(v)) throw fail(400, '어느 판의 그림인지 알 수 없습니다. 화면을 새로 고쳐 주세요.');
+    const at = (x) => Math.min(1, Math.max(0, Number(x) || 0));
+    const no = Number(body.no) || null;
+    const review = { kind: 'pin', action: 'comments', version: v, comments: [{ no, slide: str(body.slide, 16), x: at(body.x), y: at(body.y), text }], overall: '' };
+    const { rel } = writeReview(dir, review);
+    const key = path.basename(rel, '.json');
+    const title = deckDetail(dir).frames.find((f) => f.no === no)?.title;
+    const it = say(w, { role: 'me', text, status: 'queued', pin: { id: key, no, ...(title ? { title } : {}) } });
+    enqueue(w, pinMessage(dir, review, rel), { chat: it, pin: key });
+    return { id: key };
   }
 
   /** 고친 문구를 같은 글 규칙으로 — 임시 사본에서 앞뒤를 견준다(덱 폴더에 쓰지 않음) */
-  function checkCopy({ id, title, subtitle }) {
-    const dir = current();
+  function checkCopy(w, { id, title, subtitle }) {
+    const dir = current(w);
+    if (!dir) return [];
     const file = path.join(dir, '02_story', 'storyline.md');
     const text = fs.readFileSync(file, 'utf8');
     if (!storyBlocks(text).some((b) => b.id === id)) return [];
@@ -391,210 +726,341 @@ export function startStudio({ project, decksDir = path.join(project, 'decks'), p
   }
 
   // ── 훅 ──────────────────────────────────────────
-  const mine = (p) => {
-    if (!S.session && KINDS[p.questions?.[0]?.header] === 'home') S.session = p.session_id; // 세션 ID 없이 켠 경우 — 「시작」을 물은 세션이 주인
-    return !!S.session && p.session_id === S.session;
+  const note = (w, p) => {
+    if (p.transcript_path) w.transcript = p.transcript_path;
+    if (w.status === 'stopped' || w.status === 'ended') working(w);
   };
-  const note = (p) => {
-    if (p.transcript_path) S.transcript = p.transcript_path;
-    if (S.status === 'stopped' || S.status === 'ended') working();
+  const dropPermissions = (w, match) => {
+    for (const p of w.permissions) if (p.status === 'pending' && match(p)) p.status = 'gone';
   };
-  const dropPermissions = (match) => {
-    for (const p of S.permissions) if (p.status === 'pending' && match(p)) p.status = 'gone';
+  const cancelAll = (w) => {
+    for (const r of w.requests) if (r.status === 'pending') r.status = 'cancelled';
+    dropPermissions(w, () => true);
   };
-  const cancelAll = () => {
-    for (const r of S.requests) if (r.status === 'pending') r.status = 'cancelled';
-    dropPermissions(() => true);
-  };
-  function openTab() {
-    if (!open || clients.size) return;
+  function openTab(w) {
+    if (!open || tabsOf(w)) return;
     try {
-      open(url());
+      open(url(w));
     } catch {}
   }
   const hook = {
-    ping: () => ({ ok: true, stamp, project: fs.realpathSync(project), session: S.session, tabs: clients.size, url: url() }),
+    ping: () => ({ ok: true, stamp, project: fs.realpathSync(project), windows: W.size, tabs: clients.size, url: url() }),
     attach(p) {
-      if (S.session && p.session && S.session !== p.session) cancelAll();
-      if (!pending()) S.engaged = false;
-      Object.assign(S, { session: p.session || null, claudePid: Number(p.claudePid) || null, transcript: null, ended: false, nudged: false, startedAt: new Date().toISOString(), defaults: cleanDefaults(p.defaults) });
-      S.requests = S.requests.filter((r) => r.status === 'pending');
-      setStatus('working');
+      const pid = Number(p.claudePid) || null;
+      const sid = p.session ? String(p.session) : '';
+      let w = windows().find((x) => (pid && x.pid === pid) || (sid && x.sessions.has(sid))) || null;
+      // pid를 모르는 예전 방식 — 창 하나를 이어 쓰고, 다른 세션이 붙으면 그 세션이 주인이 된다
+      if (!w && !pid) {
+        w = windows().find((x) => !x.pid) || null;
+        if (w && sid && !w.sessions.has(sid)) {
+          cancelAll(w);
+          w.sessions = new Set();
+          w.session = null;
+        }
+      }
+      if (!w) w = makeWindow(pid);
+      if (sid) join(w, sid);
+      if (!pending(w)) w.engaged = false;
+      Object.assign(w, { pid: pid || w.pid, ended: false, nudged: false, startedAt: nowIso(), defaults: cleanDefaults(p.defaults), phase: 'busy' });
+      w.requests = w.requests.filter((r) => r.status === 'pending');
+      if (!w.deck) w.deck = own(w);
+      loadChat(w);
+      setStatus(w, 'working');
       changed();
-      return { ok: true, url: url(), tabs: clients.size };
+      checkFolder();
+      return { ok: true, url: url(w), tabs: tabsOf(w), window: w.id };
     },
-    open() {
-      openTab();
+    open(p) {
+      const w = windowOfHook(p) || (W.size === 1 ? windows()[0] : null);
+      if (w) openTab(w);
       return { ok: true };
     },
     ask(p) {
-      if (!mine(p)) return { pass: true };
-      note(p);
-      dropPermissions((x) => !x.agent);
-      const known = S.requests.find((r) => r.id === p.id);
-      if (known) return { ok: true };
+      const w = windowOfHook(p);
+      if (!w) return { pass: true };
+      note(w, p);
+      dropPermissions(w, (x) => !x.agent);
+      if (findReq(p.id)) return { ok: true };
       const questions = list(p.questions);
       const kind = KINDS[questions[0]?.header] || 'ask';
-      const why = notReady(kind, questions);
+      const why = notReady(w, kind, questions);
       if (why) return { deny: why };
-      const req = { id: p.id, kind, questions, status: 'pending', at: Date.now(), tabLostAt: clients.size ? 0 : Date.now(), reopened: false };
-      S.requests.push(req);
-      const key = askKey(kind, questions);
+      settle(w);
+      const req = { id: p.id, kind, questions, status: 'pending', at: Date.now(), tabLostAt: tabsOf(w) ? 0 : Date.now(), reopened: false };
+      w.requests.push(req);
+      w.phase = 'busy';
+      const key = askKey(w, kind, questions);
       const old = key && store.answers[key];
-      if (kind === 'home') S.engaged = false;
-      else S.engaged = !!current();
+      if (kind === 'home') w.engaged = false;
+      else w.engaged = !!current(w);
       if (old) {
         req.result = { answers: kind === 'ask' ? old.answers : answerAll(req, Object.values(old.answers)[0]), context: old.context };
+        req.chatIds = list(old.chatIds);
         req.key = key;
         req.status = 'answered';
         return { ok: true };
       }
-      if (!clients.size) {
-        openTab();
+      if (!tabsOf(w)) {
+        openTab(w);
         req.reopened = true;
       }
-      setStatus('waiting');
+      setStatus(w, 'waiting');
       changed();
       return { ok: true };
     },
-    /** 답이 올 때까지 잠깐씩 기다린다 — 훅이 되풀이해 부른다 */
+    /** 답이 올 때까지 잠깐씩 기다린다 — 훅이 되풀이해 부른다. 기다리는 사이 대화가 오면 질문을 끊고 먼저 전한다 */
     poll(p) {
-      const req = S.requests.find((r) => r.id === p.id);
-      if (!req) return { status: 'gone' };
+      const found = findReq(p.id);
+      if (!found) return { status: 'gone' };
+      const { w, req } = found;
       if (req.status === 'answered') {
         if (req.key && store.answers[req.key]) {
           delete store.answers[req.key];
           saveStore();
         }
+        if (req.chatIds?.length) ack(req.chatIds);
         return { status: 'answered', ...req.result };
       }
-      if (req.status === 'cancelled' || req.status === 'lost') return { status: 'gone' };
+      if (req.status === 'pending' && queued(w).length) {
+        const sent = lease(w, 'deny');
+        req.status = 'interrupted';
+        working(w);
+        soon();
+        return { status: 'chat', reason: packet(sent, 'deny'), ids: sent.map((m) => m.id) };
+      }
+      if (['cancelled', 'lost', 'interrupted'].includes(req.status)) return { status: 'gone' };
       return null; // 아직
     },
     cancel(p) {
-      const req = S.requests.find((r) => r.id === p.id);
-      if (req?.status === 'pending') {
-        req.status = 'cancelled';
-        setStatus('stopped', '터미널에서 질문을 닫았습니다.');
+      const found = findReq(p.id);
+      if (found?.req.status === 'pending') {
+        found.req.status = 'cancelled';
+        setStatus(found.w, 'stopped', 'Claude 창에서 질문을 닫았습니다.');
       }
-      const perm = S.permissions.find((x) => x.id === p.id);
+      const perm = findPerm(p.id);
       if (perm) perm.status = 'gone';
       changed();
       return { ok: true };
     },
     permission(p) {
-      if (!mine(p)) return { pass: true };
-      note(p);
-      const dir = current();
-      const ctx = { root: ROOT, decksDir, deck: S.engaged ? dir : null, cwd: p.cwd || project, research: dir && startDone(dir) ? researchOf(dir) : 'none' };
+      const w = windowOfHook(p);
+      if (!w) return { pass: true };
+      note(w, p);
+      const dir = current(w);
+      const ctx = { root: ROOT, decksDir, deck: w.engaged ? dir : null, cwd: p.cwd || project, research: dir && startDone(dir) ? researchOf(dir) : 'none' };
       if (autoAllow(p.tool, p.input || {}, ctx)) return { allow: true };
       const hint = splitHint(p.tool, p.input, ctx);
-      if (hint && !S.hinted.has(p.input.command)) {
-        S.hinted.add(p.input.command);
+      if (hint && !w.hinted.has(p.input.command)) {
+        w.hinted.add(p.input.command);
         return { deny: hint };
       }
-      if (!clients.size) return { pass: true };
+      if (!tabsOf(w)) return { pass: true };
       const agent = p.agent_id || '';
-      dropPermissions((x) => x.agent === agent);
+      dropPermissions(w, (x) => x.agent === agent);
       const d = describe(p.tool, p.input || {}, project);
-      S.permissions.push({ id: p.id, agent, title: d.title, detail: d.detail, status: 'pending', at: Date.now(), tabLostAt: 0, seen: 0 });
-      S.permissions = S.permissions.slice(-50);
+      w.permissions.push({ id: p.id, agent, title: d.title, detail: d.detail, status: 'pending', at: Date.now(), seen: 0 });
+      w.permissions = w.permissions.slice(-50);
       changed();
       return { ok: true };
     },
     pollPermission(p) {
-      const perm = S.permissions.find((x) => x.id === p.id);
+      const perm = findPerm(p.id);
       if (!perm || perm.status === 'gone') return { status: 'gone' };
       return perm.status === 'pending' ? null : { status: perm.status };
     },
     stop(p) {
-      if (!mine(p)) return { pass: true };
-      if (p.transcript_path) S.transcript = p.transcript_path;
+      const w = windowOfHook(p);
+      if (!w) return { pass: true };
+      if (p.transcript_path) w.transcript = p.transcript_path;
       if (p.event === 'SessionEnd') {
-        S.ended = true;
-        cancelAll();
-        setStatus('ended');
+        cancelAll(w);
+        release(w);
+        // /clear — 같은 Claude 창이 새 세션으로 이어진다(pid로 다시 알아본다). pid를 모르면 따라갈 수 없으니 끝난 것으로
+        if (p.reason === 'clear' && w.pid) {
+          w.phase = 'interrupted';
+          setStatus(w, 'stopped', '');
+        } else {
+          w.ended = true;
+          setStatus(w, 'ended');
+        }
         changed();
         return { ok: true };
       }
-      dropPermissions((x) => !x.agent);
+      dropPermissions(w, (x) => !x.agent);
       if (p.event === 'StopFailure') {
-        setStatus('stopped', FAILURE[p.error] || '');
+        w.phase = 'idle';
+        setStatus(w, 'stopped', FAILURE[p.error] || '');
         changed();
         return { ok: true };
       }
-      const running = list(p.background_tasks).some((t) => t.status === 'running');
-      if (running) return { ok: true }; // 조사 · 시안 작업자가 도는 중 — 끝나면 스스로 이어진다
-      const dir = S.engaged ? current() : null;
-      if (dir && !p.stop_hook_active && !S.nudged) {
-        S.nudged = true;
-        const open = openStage(load(dir));
-        return { block: `사용자는 작업 화면(브라우저)에서 기다리고 있고 터미널 글을 보지 않습니다. ${open ? `decks/${path.basename(dir)}의 ${open}단계가 남았습니다. 확인 지점이 아니면 이어서 진행하고, 사용자에게 물을 것이 있거나 막혔으면 AskUserQuestion으로 물으세요.` : '덱을 마쳤으면 AskUserQuestion으로 「다음 작업」을 물으세요.'} 사용자가 터미널에서 직접 멈추라고 했으면 그대로 마칩니다.` };
+      finish(w, p.last_assistant_message);
+      // 대화가 와 있으면 멈추지 않고 전한다
+      if (queued(w).length) {
+        const sent = lease(w, 'stop');
+        w.phase = 'busy';
+        changed();
+        return { block: packet(sent, 'stop'), ids: sent.map((m) => m.id) };
       }
-      setStatus('stopped');
+      w.phase = 'idle';
+      const running = list(p.background_tasks).some((t) => t.status === 'running');
+      if (running) return (changed(), { ok: true }); // 조사 · 시안 작업자가 도는 중 — 끝나면 스스로 이어진다
+      const dir = w.engaged ? current(w) : null;
+      if (dir && !p.stop_hook_active && !w.nudged) {
+        w.nudged = true;
+        w.phase = 'busy';
+        const open = openStage(load(dir));
+        changed();
+        return { block: `사용자는 작업 화면(브라우저)에서 기다립니다 — Claude가 쓴 글은 화면 대화창에 보입니다. ${open ? `decks/${path.basename(dir)}의 ${open}단계가 남았습니다. 확인 지점이 아니면 이어서 진행하고, 사용자에게 물을 것이 있거나 막혔으면 AskUserQuestion으로 물으세요.` : '덱을 마쳤으면 AskUserQuestion으로 「다음 작업」을 물으세요.'} 사용자가 직접 멈추라고 했으면 그대로 마칩니다.` };
+      }
+      setStatus(w, 'stopped');
       changed();
+      return { ok: true };
+    },
+    /** 하던 일 사이(PostToolBatch) · 터미널 입력(UserPromptSubmit) — 작업자(서브에이전트) 안이면 건드리지 않는다 */
+    pull(p) {
+      if (p.agent_id) return {};
+      const w = windowOfHook(p);
+      if (!w || w.ended) return {};
+      note(w, p);
+      if (p.event === 'UserPromptSubmit' || w.phase !== 'busy') {
+        w.phase = 'busy';
+        if (w.message === ASKED_IN_TERMINAL) setStatus(w, 'working');
+      }
+      tail(w);
+      const sent = lease(w, 'pull');
+      soon();
+      return sent.length ? { context: packet(sent, 'pull'), ids: sent.map((m) => m.id) } : {};
+    },
+    /** 쉬는 중 깨우기 — Stop의 asyncRewake 훅이 맡긴다. 새 대기자가 오면 옛 대기자는 물러난다 */
+    register(p) {
+      const w = windowOfHook(p);
+      if (!w || w.ended || !p.token) return;
+      w.waiter = String(p.token);
+      if (p.transcript_path) w.transcript = p.transcript_path;
+      soon();
+    },
+    wait(p) {
+      const w = windowOfHook(p);
+      if (!w || w.ended || !p.token) return { status: 'gone' };
+      if (w.waiter !== String(p.token)) return { status: 'superseded' };
+      if (w.phase !== 'idle' || !queued(w).length) return null;
+      const sent = lease(w, 'wake');
+      w.phase = 'busy';
+      w.waiter = null;
+      working(w);
+      soon();
+      return { status: 'wake', text: packet(sent, 'wake'), ids: sent.map((m) => m.id) };
+    },
+    interrupt(p) {
+      const w = windowOfHook(p);
+      if (!w) return { ok: true };
+      w.phase = 'interrupted';
+      release(w);
+      changed();
+      return { ok: true };
+    },
+    ack(p) {
+      ack(p.ids);
       return { ok: true };
     },
   };
 
+  // ── 훅의 빠른 길 — 대화가 와 있거나 기록 파일 위치를 아직 모르는 세션만 서버를 부르게 ──
+  let inboxText = '';
+  function writeInbox() {
+    const pull = [];
+    const need = [];
+    for (const w of W.values()) {
+      if (w.ended) continue;
+      const who = [...w.sessions, ...(w.pid ? [`pid:${w.pid}`] : [])];
+      if (queued(w).length) pull.push(...who);
+      if (!w.transcript) need.push(...who);
+    }
+    const text = JSON.stringify({ pull, need });
+    if (text === inboxText) return;
+    inboxText = text;
+    try {
+      const f = inboxFile(project);
+      fs.mkdirSync(path.dirname(f), { recursive: true, mode: 0o700 });
+      fs.writeFileSync(`${f}.${process.pid}.tmp`, text, { mode: 0o600 });
+      fs.renameSync(`${f}.${process.pid}.tmp`, f);
+    } catch {}
+  }
+
   // ── 시간 살피기 ──────────────────────────────────
-  let print = '';
   const timer = setInterval(() => {
     const now = Date.now();
-    const dir = S.engaged ? current() : null;
-    const next = `${dir || ''}|${dir ? fingerprint(dir) : ''}`;
-    if (print && next !== print) changed();
-    print = next;
-    if (S.claudePid && !S.ended && !alivePid(S.claudePid)) {
-      S.ended = true;
-      cancelAll();
-      setStatus('ended');
-      changed();
-    }
-    // 멈춘 뒤 터미널에서 다시 시키면 기록 파일이 움직인다
-    if (S.status === 'stopped' && S.transcript) {
-      try {
-        if (fs.statSync(S.transcript).mtimeMs > S.statusAt + 3000) (working(), changed());
-      } catch {}
-    }
-    // 탭이 닫혔다 — 한 번 다시 열고, 그래도 안 붙으면 터미널 질문으로 넘긴다
-    const req = pending();
-    if (req) {
-      if (clients.size) Object.assign(req, { tabLostAt: 0, reopened: false });
-      else if (!req.tabLostAt) req.tabLostAt = now;
-      else if (now - req.tabLostAt > T.tab) {
-        if (!req.reopened && open) {
-          openTab();
-          Object.assign(req, { reopened: true, tabLostAt: now });
-        } else {
-          req.status = 'lost';
-          setStatus('stopped', ASKED_IN_TERMINAL);
-          changed();
+    let dirty = false;
+    for (const w of W.values()) {
+      const dir = w.engaged ? current(w) : null;
+      const next = `${dir || ''}|${dir ? fingerprint(dir) : ''}`;
+      if (w.print && next !== w.print) dirty = true;
+      w.print = next;
+      if (w.pid && !w.ended && !alivePid(w.pid)) {
+        w.ended = true;
+        cancelAll(w);
+        release(w);
+        setStatus(w, 'ended');
+        dirty = true;
+      }
+      if (w.ended) continue;
+      // 멈춘 뒤 터미널에서 다시 시키면 기록 파일이 움직인다
+      if (w.status === 'stopped' && w.transcript) {
+        try {
+          if (fs.statSync(w.transcript).mtimeMs > w.statusAt + 3000) (working(w), (dirty = true));
+        } catch {}
+      }
+      if (tail(w)) dirty = true;
+      for (const m of w.outbox) {
+        if (m.status === 'leased' && m.lease.until < now) {
+          Object.assign(m, { status: 'queued', lease: null });
+          dirty = true;
         }
       }
-    }
-    for (const p of S.permissions) {
-      if (p.status !== 'pending') continue;
-      if (!clients.size && now - lastTab > T.tab) p.status = 'gone';
-      // 본 세션의 허용 창은 터미널에도 떠 있다 — 거기서 답하면 기록이 다시 움직이므로 카드를 거둔다
-      if (!p.agent && S.transcript && now - p.at > T.settle) {
-        let m = 0;
-        try {
-          m = fs.statSync(S.transcript).mtimeMs;
-        } catch {}
-        if (!p.seen) p.seen = m || 1;
-        else if (m > p.seen) p.status = 'gone';
+      w.outbox = w.outbox.filter((m) => m.status !== 'delivered' || now - m.at < 10 * 60000);
+      w.requests = w.requests.filter((r) => r.status === 'pending' || now - r.at < 60 * 60000);
+      // 탭이 닫혔다 — 한 번 다시 열고, 그래도 안 붙으면 터미널 질문으로 넘긴다
+      const req = pending(w);
+      const tabs = tabsOf(w);
+      if (req) {
+        if (tabs) Object.assign(req, { tabLostAt: 0, reopened: false });
+        else if (!req.tabLostAt) req.tabLostAt = now;
+        else if (now - req.tabLostAt > T.tab) {
+          if (!req.reopened && open) {
+            openTab(w);
+            Object.assign(req, { reopened: true, tabLostAt: now });
+          } else {
+            req.status = 'lost';
+            setStatus(w, 'stopped', ASKED_IN_TERMINAL);
+            dirty = true;
+          }
+        }
       }
-      if (p.status !== 'pending') changed();
+      for (const p of w.permissions) {
+        if (p.status !== 'pending') continue;
+        if (!tabs && now - w.lastTab > T.tab) p.status = 'gone';
+        // 본 세션의 허용 창은 터미널에도 떠 있다 — 거기서 답하면 기록이 다시 움직이므로 카드를 거둔다
+        if (!p.agent && w.transcript && now - p.at > T.settle) {
+          let m = 0;
+          try {
+            m = fs.statSync(w.transcript).mtimeMs;
+          } catch {}
+          if (!p.seen) p.seen = m || 1;
+          else if (m > p.seen) p.status = 'gone';
+        }
+        if (p.status !== 'pending') dirty = true;
+      }
     }
-    for (const r of clients) r.write(': \n\n');
-    if (clients.size || (S.session && !S.ended && S.claudePid)) quietSince = now;
+    if (dirty) changed();
+    else writeInbox();
+    for (const r of clients.keys()) r.write(': \n\n');
+    if (clients.size || windows().some((w) => !w.ended && w.pid)) quietSince = now;
     else if (now - quietSince > T.idle) (close(), onExit?.());
   }, T.tick);
 
   // ── HTTP ────────────────────────────────────────
   let server;
-  const url = () => `http://127.0.0.1:${server.address().port}/?t=${token}`;
+  const url = (w) => `http://127.0.0.1:${server.address().port}/?t=${token}${w ? `&w=${w.id}` : ''}`;
   const HEAD = { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' };
   const send = (res, code, body) => {
     if (res.destroyed || res.writableEnded) return;
@@ -648,6 +1114,7 @@ export function startStudio({ project, decksDir = path.join(project, 'decks'), p
         resolve(v);
       };
       const look = () => {
+        if (done) return;
         const v = check();
         if (v) end(v);
       };
@@ -676,33 +1143,42 @@ export function startStudio({ project, decksDir = path.join(project, 'decks'), p
         }
         if (name === 'poll') return send(res, 200, await hold(res, () => hook.poll(body)));
         if (name === 'poll-permission') return send(res, 200, await hold(res, () => hook.pollPermission(body)));
-        if (!Object.hasOwn(hook, name)) return send(res, 404, { error: '없는 주소' });
+        if (name === 'wait') {
+          if (body.first) hook.register(body);
+          return send(res, 200, await hold(res, () => hook.wait(body)));
+        }
+        if (name === 'register' || !Object.hasOwn(hook, name)) return send(res, 404, { error: '없는 주소' });
         return send(res, 200, hook[name](body));
       }
 
-      if (!same(u.searchParams.get('t'), token)) return send(res, 403, { error: '주소가 맞지 않습니다. 터미널에서 /start를 다시 입력해 주세요.' });
+      if (!same(u.searchParams.get('t'), token)) return send(res, 403, { error: '주소가 맞지 않습니다. Claude에서 /start(또는 /deck:start)를 다시 입력해 주세요.' });
+      const w = windowOf(u);
       if (req.method === 'GET') {
         if (u.pathname === '/') {
           res.writeHead(200, { ...HEAD, 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY', 'Content-Security-Policy': "default-src 'self' 'unsafe-inline' data: blob:; connect-src 'self'; frame-ancestors 'none'" });
           return res.end(page);
         }
-        if (u.pathname === '/api/state') return send(res, 200, state());
+        if (u.pathname === '/api/state') return send(res, 200, state(w));
         if (u.pathname === '/api/events') {
           res.writeHead(200, { ...HEAD, 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' });
           res.write(': \n\n');
-          clients.add(res);
+          clients.set(res, w?.id || '');
           res.on('close', () => {
+            const id = clients.get(res);
             clients.delete(res);
-            if (!clients.size) lastTab = Date.now();
+            const x = W.get(id);
+            if (x && !tabsOf(x)) x.lastTab = Date.now();
           });
           return;
         }
         if (u.pathname === '/api/file') return sendFile(res, u);
         if (u.pathname === '/api/stage') {
-          const dir = current();
+          const slug = u.searchParams.get('slug');
+          const dir = slug ? deckBySlug(slug) : current(w); // 보기만 — 창의 덱을 바꾸지 않는다
           const key = u.searchParams.get('key');
-          if (dir && key === 'story' && storyView(dir).items.length) return send(res, 200, { story: storyView(dir) });
-          if (dir && key === 'draft' && latestSnapshot(dir)) return send(res, 200, { draft: draftView(dir) });
+          if (dir && key === 'final' && finalView(dir)) return send(res, 200, { deck: deckDetail(dir), final: finalView(dir, { received: true }) });
+          if (dir && key === 'story' && storyView(dir).items.length) return send(res, 200, { deck: deckDetail(dir), story: storyView(dir) });
+          if (dir && key === 'draft' && latestSnapshot(dir)) return send(res, 200, { deck: deckDetail(dir), draft: draftView(dir) });
         }
         return send(res, 404, { error: '없는 주소' });
       }
@@ -718,44 +1194,36 @@ export function startStudio({ project, decksDir = path.join(project, 'decks'), p
           const big = [e, e?.cause].some((x) => x?.code === 413);
           throw fail(big ? 413 : 400, big ? `한 번에 ${Math.round(maxBytes / 1024 / 1024)}MB까지 받습니다` : '올린 내용을 읽지 못했습니다');
         }
-        const made = await createDeck(req, form);
-        const { accent, size } = S.defaults; // 제목 · 개요는 이 덱의 것 — 다음 새 덱에는 색 · 크기만 남긴다
-        S.defaults = Object.fromEntries(Object.entries({ accent, size }).filter(([, v]) => v));
-        return send(res, 200, { ok: true, ...made });
+        return send(res, 200, { ok: true, ...(await createDeck(form)) });
       }
       const body = await readBody(req);
       if (u.pathname === '/api/answer') return (answer(body), send(res, 200, { ok: true }));
-      if (u.pathname === '/api/received') return (received(body), send(res, 200, { ok: true }));
-      if (u.pathname === '/api/check') return send(res, 200, { notes: checkCopy(body) });
+      if (u.pathname === '/api/received') return (received(w, body), send(res, 200, { ok: true }));
+      if (u.pathname === '/api/check') return send(res, 200, { notes: checkCopy(w, body) });
+      if (u.pathname === '/api/chat') return send(res, 200, { ok: true, ...chat(w, body) });
+      if (u.pathname === '/api/pin') return send(res, 200, { ok: true, ...pin(w, body) });
       if (u.pathname === '/api/permission') {
-        const p = S.permissions.find((x) => x.id === body.id);
+        const p = findPerm(body.id);
         if (p?.status === 'pending') p.status = body.behavior === 'allow' ? 'allow' : 'deny';
-        changed();
-        return send(res, 200, { ok: true });
-      }
-      if (u.pathname === '/api/memo') {
-        const dir = S.engaged ? current() : null;
-        const text = str(body.text);
-        if (!dir) throw fail(409, '메모를 붙일 덱이 없습니다');
-        if (!text) throw fail(400, '메모가 비었습니다');
-        (store.memos[path.basename(dir)] ||= []).push({ text, at: new Date().toISOString() });
-        saveStore();
         changed();
         return send(res, 200, { ok: true });
       }
       return send(res, 404, { error: '없는 주소' });
     } catch (e) {
       const code = Number.isInteger(e.code) && e.code >= 400 && e.code < 600 ? e.code : 500;
-      if (code === 500) process.stderr.write(`${new Date().toISOString()} ${req.method} ${String(req.url).split('?')[0]} ${e.stack || e.message}\n`);
+      if (code === 500) process.stderr.write(`${nowIso()} ${req.method} ${String(req.url).split('?')[0]} ${e.stack || e.message}\n`);
       send(res, code, { error: code === 500 ? `처리하지 못했습니다: ${e.message}` : e.message });
     }
   });
 
   function close() {
     clearInterval(timer);
-    for (const r of S.requests) if (r.status === 'pending') r.status = 'cancelled';
+    for (const w of W.values()) for (const r of w.requests) if (r.status === 'pending') r.status = 'cancelled';
     changed();
-    for (const r of clients) r.end();
+    for (const r of clients.keys()) r.end();
+    try {
+      fs.rmSync(inboxFile(project), { force: true });
+    } catch {}
     server.close();
     server.closeIdleConnections?.();
   }

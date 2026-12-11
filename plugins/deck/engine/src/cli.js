@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 // deck CLI — 엔진 명령. bin/deck이 이 파일을 부른다.
-// 덱 폴더를 주지 않으면 decks/.current(마지막으로 연 덱)를 쓴다.
+// 덱 폴더를 주지 않으면 이 창(Claude 세션)의 덱(decks/.sessions/), 없으면 decks/.current(마지막으로 연 덱)를 쓴다.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { PROJECT, ROOT } from './tokens.js';
+import { bindSession, claudePid, holderOf, readBinding, sessionId } from './sessions.js';
 
 const DECKS = path.join(PROJECT, 'decks');
 const CURRENT = path.join(DECKS, '.current');
@@ -25,14 +26,33 @@ export function resolveDeck(arg) {
     if (!fs.existsSync(p)) throw new Error(`덱 폴더가 없습니다: ${arg}`);
     return p;
   }
+  const sid = sessionId();
+  const mine = readBinding(DECKS, sid);
+  if (mine) return path.join(DECKS, mine.slug);
+  // 이 창이 고른 덱이 없다 — 마지막에 연 덱, 덱이 하나뿐이면 그 덱. 다른 Claude 창이 만들고 있는 덱이면 쓰지 않는다
+  const free = (slug) => {
+    const other = holderOf(DECKS, slug, { except: [sid] });
+    if (other && other.pid !== claudePid()) throw new Error(`${slug}는 다른 Claude 창이 만들고 있는 덱입니다. 이 창의 덱을 \`deck use <slug>\`로 정하거나 덱 폴더를 인자로 주세요.`);
+    return path.join(DECKS, slug);
+  };
   if (fs.existsSync(CURRENT)) {
     const slug = fs.readFileSync(CURRENT, 'utf8').trim();
-    const p = path.join(DECKS, slug);
-    if (fs.existsSync(p)) return p;
+    if (slug && fs.existsSync(path.join(DECKS, slug))) return free(slug);
   }
   const list = fs.existsSync(DECKS) ? fs.readdirSync(DECKS).filter((d) => fs.existsSync(path.join(DECKS, d, 'progress.json'))) : [];
-  if (list.length === 1) return path.join(DECKS, list[0]);
+  if (list.length === 1) return free(list[0]);
   throw new Error('어느 덱인지 모릅니다. 덱 폴더를 인자로 주거나 `deck use <slug>`로 정하세요.');
+}
+
+/** 이 창의 덱으로 정한다 — .current(마지막에 연 덱)와 세션 묶음. 다른 창이 만들고 있는 덱이면 거절 */
+function choose(deckDir) {
+  const slug = path.basename(deckDir);
+  const sid = sessionId();
+  const other = holderOf(DECKS, slug, { except: [sid] });
+  if (other && other.pid !== claudePid()) throw new Error(`${slug}는 다른 Claude 창이 만들고 있는 덱입니다. 그 창에서 이어 가거나, 그 창을 닫은 뒤 다시 하세요.`);
+  fs.mkdirSync(DECKS, { recursive: true });
+  fs.writeFileSync(CURRENT, slug);
+  return bindSession(DECKS, sid, slug, claudePid());
 }
 
 function versions(deckDir) {
@@ -126,6 +146,8 @@ const COMMANDS = {
       roundtrip: path.join(dir, 'deck.roundtrip.pptx'),
       query,
       timeoutMs: timeoutS * 1000,
+      what: `${path.basename(deckDir)} ${path.basename(dir)} PDF`,
+      onWait: (o) => console.log(`PowerPoint 차례를 기다리는 중 — 다른 창이 쓰고 있습니다(${o?.what || '알 수 없음'}). 끝나면 이어서 합니다`),
     });
     if (!r.ok) {
       console.log(`PowerPoint 세션 실패: ${r.error}`);
@@ -301,8 +323,8 @@ const COMMANDS = {
     if (type && !DECK_TYPES.includes(type)) throw new Error(`--type은 ${DECK_TYPES.join('|')}`);
     const dir = path.join(DECKS, `${new Date().toISOString().slice(0, 7)}-${slug}`);
     P.init(dir, { title: typeof flags.title === 'string' ? flags.title : '', type });
-    fs.writeFileSync(CURRENT, path.basename(dir));
-    console.log(`덱 생성: ${path.relative(PROJECT, dir)} (현재 덱으로 지정)`);
+    const bound = choose(dir);
+    console.log(`덱 생성: ${path.relative(PROJECT, dir)} (${bound ? '이 창의 덱으로 지정' : '현재 덱으로 지정'})`);
     return 0;
   },
 
@@ -432,13 +454,16 @@ const COMMANDS = {
     return 0;
   },
 
-  async facts(pos) {
+  async facts(pos, flags) {
     const P = await import('./progress.js');
     const sub = pos[0];
     const deck = resolveDeck(pos[1]);
     if (sub === 'merge') {
-      const a = P.factsMerge(deck);
-      console.log(`합침: 사실 ${a.facts}개 · 출처 ${a.sources}개 추가 → 01_research/facts.yaml · sources.yaml`);
+      const update = flags.update == null ? [] : String(flags.update).split(',').map((x) => x.trim());
+      if (update.some((x) => !/^[FS]-\d+$/.test(x))) throw new Error('바꿀 번호를 적어 주세요: deck facts merge --update F-101,S-101 [덱]');
+      const a = P.factsMerge(deck, { update });
+      console.log(`합침: 사실 ${a.facts}개 · 출처 ${a.sources}개 추가${a.updated.length ? ` · 바꿈 ${a.updated.join(', ')}` : ''} → 01_research/facts.yaml · sources.yaml`);
+      if (a.facts + a.updated.length && P.load(deck).stages.find((s) => s.id === 3)?.status === 'done') console.log('  주의: 승인받은 목차의 근거가 바뀌었습니다 — deck reopen 3 뒤 「목차 확인」을 다시 묻습니다');
     } else if (sub !== 'check') throw new Error('사용: deck facts check|merge [덱]');
     const r = P.factsCheck(deck);
     console.log(`facts check: 사실 ${r.facts}개 · 출처 ${r.sources}개 · 오류 ${r.errors.length} · 주의 ${r.warns.length}`);
@@ -556,13 +581,17 @@ const COMMANDS = {
     try {
       noPdf = JSON.parse(fs.readFileSync(path.join(dir, 'session.json'), 'utf8')).skipped === true;
     } catch {}
+    const { scrubPaths } = await import('./post/index.js');
+    let scrubbed = 0;
     for (const ext of noPdf ? ['pptx'] : ['pptx', 'pdf']) {
       const src = path.join(dir, `deck.${ext}`);
       if (!fs.existsSync(src)) throw new Error(`${v}/deck.${ext}가 없습니다 — deck pdf 먼저`);
-      fs.copyFileSync(src, path.join(fin, `${name}.${ext}`));
+      if (ext === 'pptx') scrubbed = await scrubPaths(src, path.join(fin, `${name}.${ext}`));
+      else fs.copyFileSync(src, path.join(fin, `${name}.${ext}`));
     }
-    fs.writeFileSync(path.join(fin, 'VERSION'), `${v}\n${new Date().toISOString()}\n${noPdf ? 'pdf: none\n' : ''}`);
+    fs.writeFileSync(path.join(fin, 'VERSION'), `${v}\n${new Date().toISOString()}\n${noPdf ? 'pdf: none\n' : ''}${scrubbed ? `paths-removed: ${scrubbed}\n` : ''}`);
     console.log(`최종본: ${path.relative(PROJECT, fin)}/${name}.pptx${noPdf ? ' (PDF 없음 — PowerPoint 연동 없이 만든 판. PowerPoint에서 PDF로 저장하세요)' : ' · .pdf'} (${v})`);
+    if (scrubbed) console.log(`  그림 설명에 남아 있던 작업 폴더 경로 ${scrubbed}곳을 지웠습니다 — 그래서 ${v}/deck.pptx와 파일 내용이 다릅니다(보이는 것은 같음)`);
     return 0;
   },
 
@@ -612,8 +641,17 @@ const COMMANDS = {
     }
     const { tintPNG } = await import('./png.js');
     const { loadTokens } = await import('./tokens.js');
-    const src = path.resolve(file);
-    if (!/\.png$/i.test(src) || !fs.existsSync(src)) throw new Error(`PNG 파일이 아닙니다: ${file}`);
+    // 파일은 지금 폴더 기준, 없으면 현재 덱 기준(`deck logo ink 00_inbox/logo.png`)
+    let src = path.resolve(file);
+    if (!fs.existsSync(src) && !path.isAbsolute(file)) {
+      try {
+        src = path.join(resolveDeck(pos[2]), file);
+      } catch {
+        /* 현재 덱이 없으면 아래에서 없다고 알린다 */
+      }
+    }
+    if (!fs.existsSync(src)) throw new Error(`파일이 없습니다: ${file} — 지금 폴더와 현재 덱에서 찾았습니다`);
+    if (!/\.png$/i.test(src)) throw new Error(`PNG 파일이 아닙니다: ${file}`);
     const tk = loadTokens({ deck: {} });
     const color = tk.color(flags.color || 'ink');
     const out = tintPNG(fs.readFileSync(src), color);
@@ -626,14 +664,13 @@ const COMMANDS = {
   },
   async use(pos) {
     const deckDir = resolveDeck(pos[0]);
-    fs.mkdirSync(DECKS, { recursive: true });
-    fs.writeFileSync(CURRENT, path.basename(deckDir));
-    console.log(`현재 덱: ${path.basename(deckDir)}`);
+    const bound = choose(deckDir);
+    console.log(`${bound ? '이 창의 덱' : '현재 덱'}: ${path.basename(deckDir)}`);
     return 0;
   },
 };
 
-const HELP = `사용: deck <명령> [인자] [덱] [옵션]   (덱을 빼면 decks/.current)
+const HELP = `사용: deck <명령> [인자] [덱] [옵션]   (덱을 빼면 이 창의 덱, 없으면 decks/.current)
 
 덱·진행
   init <slug> [--type ir|proposal|report|strategy|training|product] [--title "…"]
@@ -664,9 +701,10 @@ effort(추론 깊이 — 정본 library/effort-policy.yaml)
 export async function main(argv) {
   const [cmd, ...rest] = argv;
   const { pos, flags } = parseArgs(rest);
-  if (!cmd || cmd === 'help' || !COMMANDS[cmd]) {
+  const wantsHelp = !cmd || ['help', '--help', '-h'].includes(cmd);
+  if (wantsHelp || !Object.hasOwn(COMMANDS, cmd)) {
     console.log(HELP);
-    return cmd && cmd !== 'help' ? 1 : 0;
+    return wantsHelp ? 0 : 1;
   }
   // 명령 뒤에 --help가 붙으면 도움말만 — 예전에는 무시하고 명령을 그대로 실행해 원치 않는 판이 생겼다
   if (flags.help) {

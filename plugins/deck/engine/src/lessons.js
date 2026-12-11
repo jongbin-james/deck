@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import * as yaml from 'js-yaml';
 import { ROOT } from './tokens.js';
+import { withLockSync } from './lock.js';
 
 export const LIB = () => process.env.DECK_LIBRARY || path.join(ROOT, 'library');
 const lessonsFile = () => path.join(LIB(), 'lessons.yaml');
@@ -114,13 +115,16 @@ export function addExemplar(deck, { page, version, why, kind = 'praise', slide =
   const src = path.join(deck, '05_qa', version, 'png', `slide-${nn}.png`);
   if (!fs.existsSync(src)) throw new Error(`장 그림이 없습니다: ${path.relative(ROOT, src)} — deck shots 먼저`);
   fs.mkdirSync(exDir(), { recursive: true });
-  const list = loadExemplars();
-  const id = `EX-${String(list.length + 1).padStart(2, '0')}`;
-  const file = `${id}-${path.basename(deck)}-${version}-p${nn}.png`;
-  fs.copyFileSync(src, path.join(exDir(), file));
-  list.push({ id, date: new Date().toISOString().slice(0, 10), deck: path.basename(deck), version, page: Number(page), slide, kind, file, why });
-  fs.writeFileSync(exIndex(), '# 좋은 예시 색인 — `bin/deck exemplar add`로만 더한다. 그림은 로컬 전용(외부로 보내지 않음)\n' + yaml.dump(list, { lineWidth: 200 }));
-  return { id, file };
+  // 두 창이 동시에 더해도 번호가 겹치지 않게 — 읽기부터 쓰기까지 잠금 안에서
+  return withLockSync('exemplars', () => {
+    const list = loadExemplars();
+    const id = `EX-${String(list.length + 1).padStart(2, '0')}`;
+    const file = `${id}-${path.basename(deck)}-${version}-p${nn}.png`;
+    fs.copyFileSync(src, path.join(exDir(), file));
+    list.push({ id, date: new Date().toISOString().slice(0, 10), deck: path.basename(deck), version, page: Number(page), slide, kind, file, why });
+    fs.writeFileSync(exIndex(), '# 좋은 예시 색인 — `bin/deck exemplar add`로만 더한다. 그림은 로컬 전용(외부로 보내지 않음)\n' + yaml.dump(list, { lineWidth: 200 }));
+    return { id, file };
+  }, { what: '좋은 예시 번호' });
 }
 
 /** 구성 · 채점이 읽는 체크리스트 — 살아 있는 교훈과 좋은 예시 */

@@ -3,7 +3,7 @@
 //
 // - progress.json — `deck done · reopen · wait · received · note`로만. 직접 고치면 완료 조건·승인 해시 검사를 건너뛴다
 // - 05_qa/feedback.jsonl — `deck feedback`으로만 더한다(원장은 추가만). feedback.md는 원장에서 만든 보기 파일
-// - 05_qa/**/auto-report.json — `deck check` 결과, 05_qa/review/ — 사용자가 작업 화면에서 남긴 답. 고치면 검사와 확인을 건너뛰게 된다
+// - 05_qa/**/auto-report.json — `deck check` 결과, 05_qa/review/ — 사용자가 작업 화면에서 남긴 답, 05_qa/chat.jsonl — 작업 화면 대화 기록(서버만 씀). 고치면 검사와 확인을 건너뛰게 된다
 // - 04_out/ — 엔진 산출물. 고칠 것은 03_spec/deck.yaml이고, 다시 `deck render`(작업본) · 보여 줄 때 `deck snapshot`(판)
 // - engine/vendor/ — 공식 pptx 스킬 벤더 파일(수정 없이 사용, SOURCE.md)
 // - 00_inbox/ — 사용자가 준 원본. 있는 파일은 고치지 않는다(새 파일 추가는 됨)
@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { deny, readPayload } from './_deckutil.mjs';
 
-const GUARDED = String.raw`(?:progress\.json|feedback\.jsonl|feedback\.md|auto-report\.json|[/\\]05_qa[/\\]review[/\\]|[/\\]04_out[/\\]|engine[/\\]vendor[/\\])`;
+const GUARDED = String.raw`(?:progress\.json|feedback\.jsonl|feedback\.md|auto-report\.json|chat\.jsonl|[/\\]05_qa[/\\]review[/\\]|[/\\]04_out[/\\]|engine[/\\]vendor[/\\])`;
 const WRITERS = String.raw`sed\s+-i|tee|rm|mv|cp|truncate|perl\s+-[a-z]*i|Remove-Item|Set-Content|Out-File`;
 const SHELL_WRITE = new RegExp(String.raw`>{1,2}\s*["']?\S*` + GUARDED + String.raw`|\b(?:` + WRITERS + String.raw`)\b[^|;&\n]*` + GUARDED);
 const DELETERS = ['r' + 'm', 'r' + 'mdir', 'Remove-Item'].join('|');
@@ -40,6 +40,7 @@ function main() {
   if (inDeck && base === 'feedback.jsonl') return deny('피드백 원장은 추가만 합니다. deck feedback add|close|reject를 쓰세요.');
   if (inDeck && base === 'feedback.md') return deny('feedback.md는 원장에서 만든 보기 파일입니다. deck feedback을 쓰세요.');
   if (inDeck && base === 'auto-report.json') return deny('auto-report.json은 deck check가 쓴 검사 결과입니다. 03_spec/deck.yaml을 고치고 deck render로 다시 검사하세요.');
+  if (inDeck && base === 'chat.jsonl') return deny('05_qa/chat.jsonl은 작업 화면 대화 기록입니다(작업 화면 서버만 씁니다). 사용자에게 할 말은 그냥 쓰면 화면 대화창에 보입니다.');
   if (inDeck && parts.includes('05_qa') && parts.includes('review')) return deny('05_qa/review/는 사용자가 작업 화면에서 남긴 답입니다. 고치지 말고 deck story apply · deck feedback import로 옮기세요.');
   if (inDeck && parts.includes('00_inbox') && (['Edit', 'MultiEdit'].includes(tool) || (tool === 'Write' && fs.existsSync(file)))) {
     return deny(`00_inbox/의 받은 자료는 원본 그대로 둡니다(${base}). 가공한 것은 새 파일로(01_research/notes/ 등) 만드세요.`);

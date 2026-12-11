@@ -20,7 +20,11 @@ export async function serve(project) {
     if (c?.pid === process.pid) writeConn(project, { ...c, stopped: true });
     setTimeout(() => process.exit(0), 200);
   };
-  const opts = { project, onExit: end, ...(process.env.DECK_STUDIO_NO_OPEN ? { open: null } : {}) };
+  // PowerPoint 폴더 허용 창은 사용자가 화면 앞에 있는 지금 띄운다 — 첫 렌더에서 뜨면 자리를 비운 사이 멈춘다
+  const { officeBackend } = await import('../office/index.js');
+  const { probeFolder } = await import('../office/mac.js');
+  const probe = () => (officeBackend() === 'mac' ? probeFolder(0) : Promise.resolve({ ok: true }));
+  const opts = { project, onExit: end, probe, ...(process.env.DECK_STUDIO_NO_OPEN ? { open: null } : {}) };
   let s;
   try {
     s = await startStudio({ ...opts, ...keep });

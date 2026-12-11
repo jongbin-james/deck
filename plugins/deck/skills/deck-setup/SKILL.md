@@ -29,6 +29,7 @@ argument-hint: "[--live]"
 | PowerPoint 연동 없음(none) | PowerPoint가 없거나 꺼 둠 — PPTX만 만들고 PDF · 실제 줄바꿈 검사는 건너뜀 | Mac용 PowerPoint 설치. 없으면 그대로 써도 되고, PDF는 PowerPoint에서 직접 저장 |
 | PowerPoint 연동 win | Windows 연동은 준비 중 | 프로젝트에 `deck.config.yaml`을 만들고 `office: none` 한 줄 — PPTX만 만든다 |
 | PowerPoint 자동화 권한 FAIL | macOS가 터미널의 PowerPoint 제어를 막음 | 시스템 설정 → 개인정보 보호 및 보안 → 자동화 → 쓰는 터미널(또는 Claude) 아래 Microsoft PowerPoint 켜기 |
+| PowerPoint 폴더 접근 WARN | macOS가 PowerPoint 폴더 접근을 묻는 중이거나 거절됨 — 첫 시안에서 멈춘다 | 떠 있는 허용 창에서 「허용」. 거절했으면 시스템 설정 → 개인정보 보호 및 보안에서 쓰는 앱(Claude 또는 터미널)의 다른 앱 데이터 접근 켜기 |
 | pdftoppm · pdffonts WARN | 장 그림 · PDF 서체 검사 도구가 없음(선택) | `brew install poppler` — 없어도 덱은 만들어진다 |
 | .venv 없음 WARN | 공식 OOXML 검증 · 접촉 시트(선택) | 배포판에서는 건너뛰어도 된다 |
 | 작업 화면 WARN | 작업 화면 파일이 없음 | 플러그인 다시 설치. 그동안은 터미널 선택 창으로 진행한다 |

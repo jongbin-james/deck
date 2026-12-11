@@ -132,6 +132,11 @@ export async function doctor({ live = false } = {}) {
     add('PASS', `PowerPoint 연동 mac ${v.ok ? v.out : ''}`, 'PDF · 실제 줄바꿈 조회 · 재저장 검사에 씀');
   } else if (office === 'win') add('WARN', 'PowerPoint 연동 win', 'Windows 연동은 준비 중 — deck pdf가 실패합니다. deck.config.yaml office: none으로 PPTX만 만드세요');
   else add(optional(false), 'PowerPoint 연동 없음(none)', 'PPTX만 만들고 PDF · 실제 줄바꿈 검사는 건너뜁니다. PDF는 PowerPoint에서 직접 저장');
+  if (office === 'mac') {
+    const { probeFolder, FOLDER_WAITING, FOLDER_DENIED } = await import('./office/mac.js');
+    const f = await probeFolder(5000);
+    add(f.ok ? 'PASS' : 'WARN', 'PowerPoint 폴더 접근', f.ok ? '' : f.waiting ? FOLDER_WAITING : FOLDER_DENIED);
+  }
   for (const bin of ['pdftoppm', 'pdffonts']) {
     const r = run(bin, ['-v']);
     const ok = r.ok || /version/i.test(r.out);

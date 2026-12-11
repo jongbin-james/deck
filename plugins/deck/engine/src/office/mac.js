@@ -5,6 +5,7 @@
 // 그래서 기본은 PowerPoint 컨테이너 폴더에 복사해 처리한 뒤 결과를 꺼내 온다(staging: 'container').
 // 시간 초과 시 osascript만 끝낸다. PowerPoint는 절대 강제 종료하지 않는다(사용자 문서 보호).
 import { spawn } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -59,6 +60,29 @@ export function parseSessionOutput(text) {
   return result;
 }
 
+// ── PowerPoint 폴더 접근 ──────────────────────────────
+// 이 폴더에 처음 쓰는 앱(Claude · 터미널)에는 macOS가 허용 창을 띄우고, 답할 때까지 폴더 만들기가 멈춘다(시간 제한 없음).
+// 우리 프로세스에서 바로 만들면 까닭도 말하지 못한 채 함께 멈추므로 따로 띄운 프로세스로 먼저 해 본다.
+// 기다리다 먼저 끝낼 때도 그 프로세스는 죽이지 않는다 — 원래 요청이 살아 있어야 허용 창에 답할 수 있다.
+const PROBE = 'd="$0"; [ -d "$d" ] || exit 0; t="$d/deck-engine/probe-$$"; mkdir -p "$t" && rmdir "$t"';
+
+/** 명령 하나를 떼어 띄운다 → 끝나면 { ok }, waitMs를 넘기면 { ok: false, waiting: true, pid }(프로세스는 남김) */
+export function tryFolder([cmd, ...args], waitMs = 20000) {
+  return new Promise((resolve) => {
+    const child = spawn(cmd, args, { stdio: 'ignore', detached: true });
+    child.unref();
+    const timer = waitMs ? setTimeout(() => resolve({ ok: false, waiting: true, pid: child.pid }), waitMs) : null;
+    const end = (ok) => (clearTimeout(timer), resolve({ ok, waiting: false }));
+    child.on('error', () => end(false));
+    child.on('exit', (code) => end(code === 0));
+  });
+}
+/** PowerPoint 폴더에 쓸 수 있는지 — PowerPoint를 한 번도 안 켠 컴퓨터(폴더 없음)에서는 아무것도 만들지 않고 ok. waitMs 0이면 끝날 때까지 */
+export const probeFolder = (waitMs) => tryFolder(['/bin/sh', '-c', PROBE, CONTAINER], waitMs);
+
+export const FOLDER_WAITING = 'macOS가 PowerPoint 폴더 접근을 허용할지 묻는 창을 띄워 두고 답을 기다리는 것으로 보입니다. 화면에서 「허용」을 누른 뒤 같은 명령을 다시 실행하세요';
+export const FOLDER_DENIED = 'PowerPoint 폴더에 쓸 수 없습니다. 시스템 설정 > 개인정보 보호 및 보안에서 지금 쓰는 앱(Claude 또는 터미널)의 다른 앱 데이터 접근을 허용한 뒤 다시 실행하세요';
+
 /**
  * PowerPoint로 pptx를 열어 PDF를 저장하고, 원하면 줄 조회·재저장 사본을 만든다.
  * opts = { pptx, pdf, roundtrip?, query = true, timeoutMs = 180000, staging = 'container' | 'direct' }
@@ -70,14 +94,18 @@ export function available() {
 
 export async function powerpointSession(opts) {
   const { pptx, pdf, roundtrip = '', query = true, timeoutMs = 180000, staging = 'container' } = opts;
-  const base = path.basename(pptx);
+  // 옮겨 여는 사본은 고유 이름 — PowerPoint가 문서를 이름으로 찾으므로, 사용자가 연 같은 이름의 문서(deck.pptx)와 겹치지 않게
+  const tag = crypto.randomBytes(4).toString('hex');
+  const base = staging === 'container' ? path.basename(pptx).replace(/(\.pptx)?$/i, `-${tag}.pptx`) : path.basename(pptx);
   let inPath = path.resolve(pptx);
   let pdfOut = path.resolve(pdf);
   let rtOut = roundtrip ? path.resolve(roundtrip) : '';
   let work = null;
   if (staging === 'container') {
-    work = path.join(CONTAINER, 'deck-engine', `${Date.now()}`);
-    fs.mkdirSync(work, { recursive: true });
+    work = path.join(CONTAINER, 'deck-engine', `${Date.now()}-${tag}`);
+    const t0 = Date.now();
+    const folder = await tryFolder(opts.mkdir || ['/bin/mkdir', '-p', work], opts.folderWaitMs);
+    if (!folder.ok) return { ok: false, ms: Date.now() - t0, staging, error: folder.waiting ? FOLDER_WAITING : FOLDER_DENIED };
     inPath = path.join(work, base);
     fs.copyFileSync(path.resolve(pptx), inPath);
     pdfOut = path.join(work, base.replace(/\.pptx$/i, '.pdf'));

@@ -39,6 +39,14 @@
       ]
     },
     {
+      "key": "effort", "label": "작업 깊이", "type": "choice", "required": true, "round": 2, "section": "basic", "default": "high",
+      "options": [
+        { "value": "high", "label": "높음", "hint": "품질 우선 — 지금까지와 같은 깊이" },
+        { "value": "medium", "label": "중간", "hint": "조사 · 구성 · 검토를 한 단계 가볍게 — 시간과 사용량이 줄어듭니다" },
+        { "value": "low", "label": "낮음", "hint": "빠른 초안 — 두 단계 가볍게, 다듬기는 덜 됩니다" }
+      ]
+    },
+    {
       "key": "brand.accent", "label": "포인트 컬러", "type": "color", "required": false, "round": 2, "section": "basic", "default": "",
       "swatches": [
         { "value": "#2563EB", "label": "blue-600" },

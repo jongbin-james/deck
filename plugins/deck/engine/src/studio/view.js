@@ -249,12 +249,14 @@ function frames(dir, open) {
     const ids = new Set(spec.map((s) => s.id));
     const rows = [...spec.map((s) => ({ id: s.id, title: plain(s.title), made: true })), ...(open === 4 && !v ? story.filter((s) => !ids.has(s.id)).map((s) => ({ ...s, made: false })) : [])];
     return rows.map((s, i) => {
-      const img = work.byId.get(s.id) || last.byId.get(s.id);
-      return { no: i + 1, id: s.id, title: s.title, state: img ? 'drawn' : s.made ? 'composed' : 'titled', ...(img ? { img } : {}) };
+      // 그림이 나온 판 — 크게 보기의 핀이 그 판의 layout.json에서 누른 곳을 찾는다
+      const from = work.byId.get(s.id) ? 'work' : last.byId.get(s.id) ? v : '';
+      const img = from && (from === 'work' ? work : last).byId.get(s.id);
+      return { no: i + 1, id: s.id, title: s.title, state: img ? 'drawn' : s.made ? 'composed' : 'titled', ...(img ? { img, v: from } : {}) };
     });
   }
   // 이전 방식 덱 · 목차 파일이 다른 꼴인 덱 — 그림만이라도
-  if (last.byNo.size && (open == null || open >= 4)) return [...last.byNo].sort((a, b) => a[0] - b[0]).map(([no, img]) => ({ no, state: 'drawn', img }));
+  if (last.byNo.size && (open == null || open >= 4)) return [...last.byNo].sort((a, b) => a[0] - b[0]).map(([no, img]) => ({ no, state: 'drawn', img, v }));
   if (story.length) return story.map((s, i) => ({ no: i + 1, id: s.id, title: s.title, state: 'titled' }));
   const n = Math.min(200, Math.max(1, Number(briefOf(dir).length) || 10));
   return Array.from({ length: n }, (_, i) => ({ no: i + 1, state: 'blank' }));
@@ -303,6 +305,33 @@ export function deckDetail(dir, { startedAt, memos = [] } = {}) {
   });
   const list = frames(dir, open);
   return { slug: path.basename(dir), title: titleOf(dir), size, length: Number(brief.length) || 0, stages, frames: list, memos, work: { ...workOf(dir, open, list), startedAt } };
+}
+
+// ── 크게 보기 핀 ───────────────────────────────────────
+const PIN_STATUS = { 열림: 'working', 닫힘: 'done', 반려: 'declined' };
+/**
+ * 크게 보기에서 단 핀(05_qa/review/pin-N.json)과 지금 상태. sent(아직 Claude에게 안 감) · received(전해짐)는 서버가 안다(states: 파일 키 → 상태).
+ * 원장에 올라간 뒤에는 원장이 정본 — 열림 → 반영 중, 닫힘 → 반영함, 반려 → 반영 안 함(닫을 때 쓴 말이 답)
+ */
+export function pinsView(dir, states = new Map()) {
+  const base = path.join(dir, '05_qa', 'review');
+  let names = [];
+  try {
+    names = fs.readdirSync(base).filter((n) => /^pin-\d+\.json$/.test(n));
+  } catch {
+    return [];
+  }
+  const ledger = new Map(feedbackItems(dir).filter((i) => /^pin-\d+$/.test(i.review || '')).map((i) => [i.review, i]));
+  return names
+    .map((n) => ({ key: n.slice(0, -5), review: jsonOf(path.join(base, n), null) }))
+    .filter((f) => f.review?.kind === 'pin' && f.review.comments?.[0])
+    .map(({ key, review }) => {
+      const c = review.comments[0];
+      const row = ledger.get(key);
+      const status = row ? PIN_STATUS[row.status] || 'working' : states.get(key) || 'received';
+      return { id: key, no: Number(c.no) || 0, slide: c.slide || '', v: review.version, x: c.x ?? 0.5, y: c.y ?? 0.5, text: c.text, status, ...(row?.resolution ? { answer: row.resolution } : {}), at: review.at };
+    })
+    .sort((a, b) => String(a.at).localeCompare(String(b.at)));
 }
 
 const WATCH = ['progress.json', 'brief.md', '01_research', '01_research/questions.md', '01_research/facts', '01_research/facts.yaml', '02_story/storyline.md', '03_spec/deck.yaml', '04_out', '04_out/work', '04_out/work/layout.json', '05_qa/work/png', '05_qa/feedback.jsonl', '05_qa/review', 'final', 'final/VERSION'];

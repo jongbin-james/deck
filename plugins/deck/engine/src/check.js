@@ -2,10 +2,12 @@
 // ① 공식 validate.py ② 네이티브 차트(차트 XML·임베디드 xlsx·externalData, 값 = 스펙) · 도형 차트(그린 값 = 스펙, DV-14)
 // ③ PowerPoint 재저장 사본과 차트·계열 수 비교 ④ PowerPoint 실제 줄: 넘침·한글 어절 잘림
 // ⑤ PDF 서체 허용 목록 · XML에 b="1" 없음 ⑥ 차트 값 ↔ facts ⑦ 겹침·안전 영역
+// ⑧ 파일 경로 · 계정 이름이 PPTX에 남지 않았는지
 // 글자 대비 비율은 검사하지 않는다(DESIGN.md DS-02)
 import { execFileSync } from 'node:child_process';
 import { slideCharts } from './patterns/index.js';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import JSZip from 'jszip';
 import { ROOT, loadTokens } from './tokens.js';
@@ -13,6 +15,7 @@ import { loadSpec } from './spec.js';
 import { loadFacts } from './facts.js';
 import { midWordBreaks } from './measure.js';
 import { lineWidth } from './text.js';
+import { pathDescrs } from './post/index.js';
 import { waterfallSeries, isShapeChart, chartFacts } from './charts.js';
 
 const PY = path.join(ROOT, '.venv/bin/python');
@@ -310,6 +313,25 @@ export async function check({ deckDir, outDir, specPath, qaDir }) {
   {
     const r = item('layout', `글 간격 ${tokens.fm.grid['text-gap'] ?? 0}pt 이상(DS-35)`);
     for (const g of textGaps(layout, tokens)) fail(r, `${g.slide}: ${g.a} ↔ ${g.b} ${g.gap < 0 ? `글자 겹침 ${-g.gap}` : `간격 ${g.gap}`}pt`);
+    results.push(r);
+  }
+
+  // ⑧ 받은 사람에게 보이면 안 되는 작업 폴더 경로. 고정한 옛 판은 주의 — 판을 고치면 승인이 깨지고, finalize가 사본에서 지운다
+  {
+    const r = item('paths', '파일 경로가 남지 않음');
+    const flag = path.basename(outDir) === 'work' ? fail : warn;
+    const home = os.homedir();
+    let descr = 0;
+    const others = [];
+    for (const n of names) {
+      if (!/\.(xml|rels)$/.test(n)) continue;
+      const xml = await zip.file(n).async('string');
+      const k = pathDescrs(xml);
+      descr += k;
+      if (!k && home.length > 1 && xml.includes(home)) others.push(n);
+    }
+    if (descr) flag(r, `그림 설명 ${descr}곳에 작업 폴더 경로 — ${flag === fail ? '다시 render' : 'deck finalize가 최종본에서 지웁니다'}`);
+    if (others.length) flag(r, `홈 폴더 경로가 든 파트: ${others.join(', ')}`);
     results.push(r);
   }
 
