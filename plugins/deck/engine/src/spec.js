@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import * as yaml from 'js-yaml';
 import Ajv2019 from 'ajv/dist/2019.js';
+import { LOOKS } from './tokens.js';
 import { PATTERNS, COMMON_FIELDS } from './patterns/index.js';
 
 export function deckSchema() {
@@ -33,6 +34,7 @@ export function deckSchema() {
           mode: { enum: ['present', 'read'] },
           accent: { type: 'string', pattern: '^#?[0-9A-Fa-f]{6}$' },
           accentSoft: { type: 'string', pattern: '^#?[0-9A-Fa-f]{6}$' },
+          look: { enum: LOOKS }, // 모습(design/looks) — 브리프 look을 따른다. 비우면 base
           fonts: { type: 'object' },
           company: { type: 'string' },
           author: { type: 'string' },
@@ -130,9 +132,12 @@ export function commaSplits(text) {
 /** deck.yaml → { spec, errors[] } */
 export function loadSpec(file) {
   const text = fs.readFileSync(file, 'utf8');
-  const spec = yaml.load(text);
+  return checkSpec(yaml.load(text), commaSplits(text));
+}
+
+/** 이미 읽은 spec 검사 → { spec, errors[] } */
+export function checkSpec(spec, errors = []) {
   const validate = getValidator();
-  const errors = commaSplits(text);
   if (!validate(spec)) {
     for (const e of validate.errors) {
       const msg = korean(e, spec);

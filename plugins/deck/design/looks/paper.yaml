@@ -1,0 +1,15 @@
+# 백지형 — 흰 바탕. 면 대신 가는 선과 여백으로 묶는다. 보고 · 제출 · 출력용
+# design/base.yaml 위에 덮어쓴다. 바꿀 수 있는 묶음은 engine/src/tokens.js LOOK_GROUPS
+label: 백지형
+about: 흰 바탕에 가는 선으로 묶습니다. 보고 · 제출 · 출력에 어울립니다
+colors:
+  bg: "FFFFFF"
+  chart-context: "D2D2D7"
+  chart-context-2: "B4B4BA"
+radius: { box: 2, node: 2 }
+skin:
+  face-line: { color: ink-3, width: 0.5 }    # 카드 · 노드 둘레 선 — 바탕과 면이 같은 흰색이라 선이 묶는다
+  page-rule: { color: ink, width: 1 }        # 맨 위 가로선 — 모든 장
+  info-rule: { color: ink-3, width: 0.5 }    # 표지 · 맺음 장 정보 줄 위
+plot: { track: line-soft }
+emphasis: { soft-mix: 0.08 }

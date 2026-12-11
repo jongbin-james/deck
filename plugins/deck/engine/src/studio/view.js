@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import * as yaml from 'js-yaml';
-import { feedbackItems, gateHash, isLegacy, latestSnapshot, loadFactList, openStage, researchOf, snapshots } from '../progress.js';
+import { editableIds, subKey } from '../draft-apply.js';
+import { feedbackItems, gateHash, isLegacy, isQuick, latestSnapshot, loadFactList, openStage, researchOf, snapshots } from '../progress.js';
 import { parseStoryline } from '../lint.js';
 import { readFrontmatter } from '../tokens.js';
 
@@ -151,6 +152,8 @@ function replies(dir, kinds) {
   return { items, round: files.length + 1 };
 }
 
+const storyMessage = (dir) => plain((read(storyFile(dir)).match(/##\s*한 줄 메시지\s*\n+(?:<!--[\s\S]*?-->\s*)?([^\n#][^\n]*)/) || [])[1] || titleOf(dir));
+
 export function storyView(dir, { question = '' } = {}) {
   const text = read(storyFile(dir));
   const items = storyItems(dir);
@@ -169,7 +172,7 @@ export function storyView(dir, { question = '' } = {}) {
   const past = replies(dir, ['story']);
   return {
     hash: gateHash(dir, '목차'),
-    message: plain((text.match(/##\s*한 줄 메시지\s*\n+(?:<!--[\s\S]*?-->\s*)?([^\n#][^\n]*)/) || [])[1] || titleOf(dir)),
+    message: storyMessage(dir),
     requested: Number(briefOf(dir).length) || items.filter((x) => x.kind === 'body').length,
     items,
     numbers: cited.map((r) => ({ label: r.label, value: r.value, source: src(r.fact), kind: r.fact.type })),
@@ -204,6 +207,13 @@ function bodyText(s, title) {
   return out.slice(0, 14);
 }
 
+/** 화면에서 바로 고칠 제목 · 부제 — 구성 파일(deck.yaml)의 값. 장 ID → { title, subtitle } */
+function editsOf(dir) {
+  const spec = specOf(dir);
+  const ids = loadSafe(() => editableIds(read(path.join(dir, '03_spec', 'deck.yaml')), spec), new Set());
+  return new Map((spec?.slides || []).filter((s) => ids.has(s.id)).map((s) => [s.id, { title: plain(s.title), subtitle: plain(s[subKey(s)]) }]));
+}
+
 export function draftView(dir, { version = latestSnapshot(dir), question = '' } = {}) {
   const vs = snapshots(dir);
   const prev = vs[vs.indexOf(version) - 1];
@@ -211,11 +221,13 @@ export function draftView(dir, { version = latestSnapshot(dir), question = '' } 
   const before = new Map((prev ? layoutOf(dir, prev) : []).map((s) => [s.id, s]));
   const img = pngs(dir, version);
   const old = prev ? pngs(dir, prev) : { byId: new Map() };
+  const edits = editsOf(dir);
   const slides = now.map((s) => {
     const was = before.get(s.id);
     const title = textOf(s, 'title') || plain((s.elements || []).find((e) => e.kind === 'text')?.text?.join(' '));
     return {
       no: s.n, id: s.id, title,
+      ...(edits.get(s.id) ? { edit: edits.get(s.id) } : {}),
       ...(img.byId.get(s.id) ? { img: img.byId.get(s.id) } : {}),
       ...(old.byId.get(s.id) ? { prevImg: old.byId.get(s.id) } : {}),
       ...(prev ? { isChanged: !was || shapeOf(was) !== shapeOf(s) } : {}),
@@ -224,6 +236,7 @@ export function draftView(dir, { version = latestSnapshot(dir), question = '' } 
   });
   return {
     version, hash: gateHash(dir, '시안'), ...(prev ? { prev } : {}), ...(img.isPreview ? { isPreview: true } : {}), slides,
+    ...(isQuick(dir) ? { outline: { message: storyMessage(dir), count: storyItems(dir).filter((x) => x.kind === 'body').length, requested: Number(briefOf(dir).length) || 0 } } : {}),
     notes: extraLines(question),
     replies: replies(dir, ['draft', 'final']).items,
     ...(fileItems(dir, [{ kind: 'pptx', rel: `04_out/${version}/deck.pptx` }])[0] ? { pptx: fileItems(dir, [{ kind: 'pptx', rel: `04_out/${version}/deck.pptx` }])[0] } : {}),
@@ -297,7 +310,7 @@ export function deckDetail(dir, { startedAt, memos = [] } = {}) {
   const notes = {
     input: `약 ${brief.length || '?'}장, ${size === 'a4' ? 'A4 가로' : `화면 ${size.replace('x', ':')}`}`,
     research: RESEARCH_NOTE[researchOf(dir)],
-    story: bodies ? `${bodies}장으로 승인` : undefined,
+    story: bodies ? `${bodies}장${isQuick(dir) ? ', 시안에서 함께 확인' : '으로 승인'}` : undefined,
     draft: approved ? `${versionText(approved)}으로 승인` : undefined,
   };
   const stages = STAGES.map(([key, label], i) => {

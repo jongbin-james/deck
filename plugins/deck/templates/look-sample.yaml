@@ -1,0 +1,23 @@
+# 모습 고르기 화면의 예시 장 — 엔진이 모습 · 포인트 컬러 · 사이즈를 바꿔 그려 보여 준다(engine/src/studio/look.js). 내용은 모두 가상이다
+deck: { title: 예시, mode: read }
+slides:
+  - id: s01
+    pattern: cover
+    title: 덱 제목
+    subtitle: 표지에는 제목과 한 줄 부제가 들어갑니다
+    meta: [날짜, 발표하는 곳]
+  - id: s02
+    pattern: chart
+    section: 1. 예시
+    title: 손님 불만의 44%를 차지한 품절
+    lead: 매장마다 굽는 양이 달라 아침 손님이 원하는 빵을 사지 못했습니다
+    chart:
+      type: bar-h
+      unit: "%"
+      categories: [품절, 식은 빵, 긴 줄, 종류]
+      series: [{ name: 불만 이유, values: [44, 27, 18, 11] }]
+      highlight: 품절
+    aside:
+      - { value: "8:40", label: 첫 빵이 나오는 시각, quiet: true }
+      - { value: "14", unit: "%", label: 하루 폐기율, quiet: true }
+    takeaway: 굽는 양을 한곳에서 정하면 품절과 폐기가 함께 줄어듭니다

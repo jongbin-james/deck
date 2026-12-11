@@ -44,6 +44,7 @@ export const chart = {
     'sankey: links [{ from, to, value, fact }] · 노드 7개 이하 · highlight = 노드 이름',
     'venn: sets 2–3개 [{ name, value?, fact?, desc? }] · overlap { label, value?, fact? } — 원 크기는 같고 값은 라벨',
     '범주 12개 · 계열 4개 이하(DV-06)',
+    'progress: 목표 계열이 있을 때. 없으면 bar-h · cards(DV-15)',
     'line: 계열 하나면 점 7개 이상(6개 이하는 bar) · 점 2개뿐이면 slope(항목 여럿) 또는 bar · cards(지표 하나) · doughnut: 조각 2–3개 — 어긋나면 빌드 주의(DV-15)',
     'highlight: 제목이 말하는 값(범주 또는 계열 이름) · 주인공 카드가 다른 값이면 none(강조 없음, DS-01)',
     `${NOTE_BUDGET}, 문단마다 3줄 이내(4단 폭)`,

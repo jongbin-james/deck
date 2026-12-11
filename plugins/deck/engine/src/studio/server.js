@@ -26,6 +26,7 @@ import { alivePid, bindSession, holderOf, readBinding } from '../sessions.js';
 import { autoAllow, describe, splitHint, inside, pressesPage } from './allow.js';
 import { studioHome, connFile, inboxFile } from './conn.js';
 import { deckCard, deckDetail, deckDirs, draftView, finalView, fingerprint, pinsView, storyView, titleOf } from './view.js';
+import { planDraft } from '../draft-apply.js';
 import { draftAnswer, finalAnswer, pinMessage, storyAnswer, writeReview } from './review.js';
 import { GUIDE_DIR, GUIDE_SLUG, guideCard, guideDetail, guideFile, guideFinal, loadGuide } from './guide.js';
 
@@ -434,7 +435,7 @@ export function startStudio({ project, decksDir = path.join(project, 'decks'), p
     };
     if (w.transcript) {
       bump(w.transcript);
-      const sub = path.join(w.transcript.replace(/\.jsonl$/, ''), 'subagents');
+      const sub = subagentsOf(w);
       try {
         for (const n of fs.readdirSync(sub)) if (n.endsWith('.jsonl')) bump(path.join(sub, n));
       } catch {}
@@ -553,6 +554,15 @@ export function startStudio({ project, decksDir = path.join(project, 'decks'), p
     }
   }
 
+  /** 회사 PPTX에서 뽑은 색 · 서체 · 로고 후보 — 파일은 저장하지 않는다 */
+  async function brandOf(file) {
+    if (!file || typeof file === 'string' || !/\.pptx$/i.test(file.name)) throw fail(400, 'PowerPoint 파일(.pptx)을 골라 주세요');
+    const { brandView } = await import('./look.js');
+    return brandView(Buffer.from(await file.arrayBuffer())).catch((e) => {
+      throw fail(400, e.message);
+    });
+  }
+
   async function createDeck(form) {
     let raw;
     try {
@@ -593,7 +603,7 @@ export function startStudio({ project, decksDir = path.join(project, 'decks'), p
         answers: answerAll(ask, `새 덱을 만듭니다: ${values.title}`),
         context: [
           `작업 화면에서 새 덱 입력을 받았습니다. 덱 폴더 decks/${path.basename(dir)}(이 창의 덱으로 지정됨). brief.md 앞머리 · 개요와 00_inbox는 채워졌으니 같은 것을 다시 묻지 말고 1단계 남은 칸(유형 · 목적 · 청중 · 결정)을 개요에서 추론해 채운 뒤 이어 갑니다.`,
-          `고른 값: ${label('mode')} · ${label('size')} · 본문 약 ${values.length}장 · 리서치 ${label('research')} · 출처 ${label('citations')} · 작업 깊이 ${label('effort') || '높음'} · 포인트 컬러 ${values['brand.accent'] || '무채색'} · 로고 ${values['brand.logo'] || '없음'} · 검색 금지어 ${values.confidential_terms?.length ? values.confidential_terms.join(', ') : '없음'}`,
+          `고른 값: ${label('mode')} · ${label('size')} · 본문 약 ${values.length}장 · 리서치 ${label('research')} · 출처 ${label('citations')} · 확인 ${values.flow === 'quick' ? '시안만(빠른 모드 — 목차 확인을 묻지 않고 시안까지 이어 감)' : '목차와 시안'} · 작업 깊이 ${label('effort') || '높음'} · 모습 ${label('look')} · 포인트 컬러 ${values['brand.accent'] || '무채색'} · 로고 ${values['brand.logo'] || '없음'} · 검색 금지어 ${values.confidential_terms?.length ? values.confidential_terms.join(', ') : '없음'}`,
           `받은 자료 ${saved.length}개${saved.length ? `: ${saved.join(', ')}` : ''}`,
           ...notes.map((n) => `안내: ${n}`),
         ].join('\n'),
@@ -662,8 +672,14 @@ export function startStudio({ project, decksDir = path.join(project, 'decks'), p
         kind: 'draft', action: body.action === 'comments' ? 'comments' : 'approve', version: v, hash: body.hash,
         comments: list(body.comments).map((c) => ({ no: Number(c.no) || null, slide: str(c.slide, 8), ...(num(c.x) != null ? { x: num(c.x), y: num(c.y) ?? 0 } : {}), text: str(c.text) })).filter((c) => c.text),
         overall: str(body.overall),
+        edits: list(body.edits).map((e) => ({ id: str(e.id, 8), ...(e.title != null ? { title: str(e.title, 300) } : {}), ...(e.subtitle != null ? { subtitle: str(e.subtitle, 600) } : {}) })).filter((e) => e.title != null || e.subtitle != null),
       };
       if (review.action === 'comments' && !review.comments.length && !review.overall) throw fail(400, '의견이 비었습니다');
+      try {
+        if (review.edits.length) planDraft(dir, review.edits); // 옮길 수 있는지 먼저 본다(쓰지 않음)
+      } catch (e) {
+        throw fail(400, e.message);
+      }
       const { rel } = writeReview(dir, review);
       const r = draftAnswer(dir, review, rel);
       return deliver(w, req, { answers: answerAll(req, r.answer), context: r.context });
@@ -736,7 +752,7 @@ export function startStudio({ project, decksDir = path.join(project, 'decks'), p
     const dir = current(w);
     if (!dir) return [];
     const file = path.join(dir, '02_story', 'storyline.md');
-    const text = fs.readFileSync(file, 'utf8');
+    const text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
     if (!storyBlocks(text).some((b) => b.id === id)) return [];
     if (!str(title)) return ['제목이 비었습니다.'];
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'deck-check-'));
@@ -764,6 +780,7 @@ export function startStudio({ project, decksDir = path.join(project, 'decks'), p
     if (p.transcript_path) w.transcript = p.transcript_path;
     if (w.status === 'stopped' || w.status === 'ended') working(w);
   };
+  const subagentsOf = (w) => path.join(w.transcript.replace(/\.jsonl$/, ''), 'subagents');
   const dropPermissions = (w, match) => {
     for (const p of w.permissions) if (p.status === 'pending' && match(p)) p.status = 'gone';
   };
@@ -941,6 +958,7 @@ export function startStudio({ project, decksDir = path.join(project, 'decks'), p
       w.phase = 'idle';
       const running = list(p.background_tasks).some((t) => t.status === 'running');
       if (running) return (changed(), { ok: true }); // 조사 · 시안 작업자가 도는 중 — 끝나면 스스로 이어진다
+      dropPermissions(w, () => true); // 도는 작업자가 없으면 작업자가 남긴 카드도 이미 답한 것이다
       const dir = w.engaged ? current(w) : null;
       if (dir && !p.stop_hook_active && !w.nudged) {
         w.nudged = true;
@@ -1100,13 +1118,14 @@ export function startStudio({ project, decksDir = path.join(project, 'decks'), p
       for (const p of w.permissions) {
         if (p.status !== 'pending') continue;
         if (!tabs && now - w.lastTab > T.tab) p.status = 'gone';
-        // 본 세션의 허용 창은 터미널에도 떠 있다 — 거기서 답하면 기록이 다시 움직이므로 카드를 거둔다
-        if (!p.agent && w.transcript && now - p.at > T.settle) {
+        // 허용 창은 Claude 창에도 떠 있다 — 거기서 답하면 기록이 다시 움직이므로 카드를 거둔다. 작업자가 낸 것은 그 작업자의 기록으로 본다
+        const file = w.transcript && (p.agent ? /^[\w-]+$/.test(p.agent) && path.join(subagentsOf(w), `agent-${p.agent}.jsonl`) : w.transcript);
+        if (file && now - p.at > T.settle) {
           let m = 0;
           try {
-            m = fs.statSync(w.transcript).mtimeMs;
+            m = fs.statSync(file).mtimeMs;
           } catch {}
-          if (!p.seen) p.seen = m || 1;
+          if (!p.seen) p.seen = m; // 기록 파일이 아직 없으면 다음에 다시 본다
           else if (m > p.seen) p.status = 'gone';
         }
         if (p.status !== 'pending') dirty = true;
@@ -1265,6 +1284,11 @@ export function startStudio({ project, decksDir = path.join(project, 'decks'), p
           return;
         }
         if (u.pathname === '/api/file') return sendFile(res, u);
+        if (u.pathname === '/api/look') {
+          const { lookSvg } = await import('./look.js'); // 엔진 전체가 딸려 오므로 처음 볼 때만
+          res.writeHead(200, { ...HEAD, 'Content-Type': 'image/svg+xml; charset=utf-8', 'Cache-Control': 'private, max-age=600' });
+          return res.end(lookSvg(Object.fromEntries(u.searchParams)));
+        }
         if (u.pathname === '/api/stage') {
           const slug = u.searchParams.get('slug');
           if (slug === GUIDE_SLUG) {
@@ -1283,7 +1307,7 @@ export function startStudio({ project, decksDir = path.join(project, 'decks'), p
       if (!origin || !hosts.some((h) => origin === `http://${h}`)) return send(res, 403, { error: '다른 곳에서 온 요청은 받지 않습니다' });
       if (handsOn() && u.pathname !== '/api/permission') return send(res, 409, { error: 'Claude가 브라우저를 움직이는 중이라 받지 않았습니다. 잠깐 뒤에 다시 눌러 주세요.' });
       touch();
-      if (u.pathname === '/api/new') {
+      if (u.pathname === '/api/new' || u.pathname === '/api/brand') {
         const len = Number(req.headers['content-length']);
         if (Number.isFinite(len) && len > maxBytes + 1024 * 1024) return send(res, 413, { error: `한 번에 ${Math.round(maxBytes / 1024 / 1024)}MB까지 받습니다` });
         let form;
@@ -1293,6 +1317,7 @@ export function startStudio({ project, decksDir = path.join(project, 'decks'), p
           const big = [e, e?.cause].some((x) => x?.code === 413);
           throw fail(big ? 413 : 400, big ? `한 번에 ${Math.round(maxBytes / 1024 / 1024)}MB까지 받습니다` : '올린 내용을 읽지 못했습니다');
         }
+        if (u.pathname === '/api/brand') return send(res, 200, await brandOf(form.get('file')));
         return send(res, 200, { ok: true, ...(await createDeck(form)) });
       }
       const body = await readBody(req);

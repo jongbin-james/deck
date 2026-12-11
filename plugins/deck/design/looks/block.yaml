@@ -1,0 +1,18 @@
+# 색면형 — 강조색 계열의 면으로 묶는다. 발표 · 소개용
+# design/base.yaml 위에 덮어쓴다. 색 칸의 { color, mix }는 그 색을 흰색에 mix만큼 섞은 색
+label: 색면형
+about: 포인트 컬러의 옅은 면과 진한 면으로 묶습니다. 발표 · 소개에 어울립니다
+colors:
+  bg: "FFFFFF"
+  surface: { color: accent, mix: 0.07 }
+  line: { color: accent, mix: 0.22 }
+  line-soft: { color: accent, mix: 0.14 }
+  dark-bg: { color: accent, mix: 1 }
+  dark-ink: "FFFFFF"
+  dark-ink-2: { color: accent, mix: 0.22 }
+radius: { box: 14, node: 8 }
+emphasis: { soft-mix: 0.16 }
+skin:
+  field: { color: accent, to: 0.72 }         # 표지 · 맺음 장 위쪽 색면 — 로고는 아래 흰 자리에 놓여 밝은 면용 하나면 된다
+  head-band: { color: surface, gap: 24, gap-dense: 14, gap-tight: 8 }
+  dark-frames: [section, statement]          # 간지 · 진술 장은 색면 전체

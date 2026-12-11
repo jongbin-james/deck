@@ -142,3 +142,51 @@ export function familyFor(tokens, role, override) {
   if (!fam) throw new Error(`fonts.families에 '${id}'가 없습니다 (역할: ${role}).`);
   return { id, ...fam };
 }
+
+// ── 이름으로 찾는 제목 서체(회사 PPTX · 브리프 display_font) ──
+const base = (name) => name.replace(/\s*(?:thin|extra ?light|ultra ?light|light|regular|medium|demi ?bold|semi ?bold|bold|extra ?bold|heavy|black|\d{3})$/i, '').trim();
+const BARRED = /^(sf ?pro|apple sd gothic)/i; // DS-25 — 다른 PC에서 바뀌거나 라이선스가 막힌 서체
+const norm = (s) => String(s || '').toLowerCase().replace(/[\s_-]/g, '');
+
+/** 이 서체의 파일들 — fc-list가 있으면 그것으로, 없으면 서체 폴더에서 이름이 닮은 파일 */
+function fontFiles(name) {
+  try {
+    return execFileSync('fc-list', ['--format', '%{file}\t%{family}\n'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 32 * 1024 * 1024 })
+      .split('\n').map((l) => l.split('\t')).filter(([, fam]) => fam && fam.split(',').some((f) => norm(f).startsWith(norm(name)))).map(([f]) => f);
+  } catch {
+    const out = [];
+    for (const d of fontDirs()) {
+      let names = [];
+      try { names = fs.readdirSync(d); } catch { /* 없는 폴더 */ }
+      for (const n of names) if (/\.(otf|ttf)$/i.test(n) && norm(n).startsWith(norm(name))) out.push(path.join(d, n));
+    }
+    return out;
+  }
+}
+
+/**
+ * 서체 이름 → 제목 서체로 쓸 수 있는지와 deck.yaml에 적을 패밀리 정의(DESIGN.md §3.4).
+ * PowerPoint는 굵기마다 다른 패밀리 이름으로 부르므로, 600에 해당하는 굵기가 자기 이름을 가진 것만 쓴다.
+ * 반환: { name, ok, why?, id, family: { label, license, weights } }
+ */
+export function titleFont(name, { files = fontFiles(base(name)) } = {}) {
+  const label = base(name);
+  const faces = {};
+  for (const file of files) {
+    let f;
+    try { f = fontkit.openSync(file); } catch { continue; }
+    for (const x of f.fonts || [f]) {
+      const fam = x.getName?.('fontFamily') || x.familyName;
+      const sub = x.getName?.('fontSubfamily') || x.subfamilyName || '';
+      const w = x['OS/2']?.usWeightClass;
+      if (!/^regular$/i.test(sub) || !w || norm(base(fam)) !== norm(label)) continue; // Bold · Italic 칸은 이름으로 부를 수 없고, 가변 서체(… Variable)는 PowerPoint가 굵기를 못 고른다
+      faces[w] ||= { ooxml: fam, ps: x.postscriptName };
+    }
+  }
+  const id = norm(label).replace(/[^a-z0-9]/g, '') || 'brand';
+  if (BARRED.test(label)) return { name: label, ok: false, id, why: '애플 기기에만 있는 서체라 다른 PC에서 바뀝니다' };
+  if (!Object.keys(faces).length) return { name: label, ok: false, id, why: '이 PC에 설치되어 있지 않습니다' };
+  if (!faces[600]) return { name: label, ok: false, id, why: '세미볼드(600) 굵기가 따로 없어 제목 굵기를 맞출 수 없습니다' };
+  const pick = (w) => faces[w] || faces[[400, 500, 600].sort((a, b) => Math.abs(a - w) - Math.abs(b - w)).find((k) => faces[k])];
+  return { name: label, ok: true, id, family: { label, license: 'brand', weights: Object.fromEntries([400, 500, 600].map((w) => [w, pick(w)])) } };
+}

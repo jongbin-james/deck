@@ -6,7 +6,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { loadTokens } from './tokens.js';
 import { makeGrid } from './grid.js';
-import { loadSpec } from './spec.js';
+import { checkSpec, loadSpec } from './spec.js';
 import { loadFacts, footnoteTracker, silentTracker, chapterRegistry, chapterOf } from './facts.js';
 import { sourcePages, sourcesTop } from './patterns/people.js';
 import { PATTERNS, slideCharts } from './patterns/index.js';
@@ -16,6 +16,7 @@ import { bottomSlots, kpiStrip } from './patterns/blocks.js';
 import { createPresentation, renderElements } from './render.js';
 import { postProcess } from './post/index.js';
 import { applyChartPlans } from './post/charts.js';
+import { linkTheme } from './post/theme.js';
 
 const require = createRequire(import.meta.url);
 const { applyTheme } = require('../vendor/anthropic-pptx/apply_theme.js');
@@ -193,6 +194,30 @@ function hollowFaces(ctx, s, body) {
   if (hollow.length) ctx.issue('warn', s.id, `속 빈 면 ${hollow.length}곳(${hollow.join(' · ')}) — 면이 글보다 훨씬 큽니다. 칸 높이를 줄이고 남는 자리는 정보로 채웁니다(DS-46)`, 'DS-46');
 }
 
+/** 모습 입히기(skin) — 흰 면에 둘레 선, 맨 위 가로선, 본문 머리 뒤 색면. 본문 패턴은 모습을 모른다 */
+function dress(ctx, pat, s, els, headBottom) {
+  const { faceLine, pageRule, headBand } = ctx.tokens.skin();
+  const { grid, tokens } = ctx;
+  if (faceLine) {
+    for (const el of els) {
+      if (el.decor) continue;
+      if ((el.kind === 'rect' || el.kind === 'path') && el.fill === 'surface' && !el.line) el.line = faceLine;
+      if (el.kind === 'text' && el.shape?.fill === 'surface' && !el.shape.line) el.shape = { ...el.shape, line: faceLine };
+    }
+  }
+  if (headBand && pat.chrome) {
+    const gap = (pat.tight && headBand['gap-tight']) || (tokens.density === 'dense' && headBand['gap-dense']) || headBand.gap;
+    const top = pat.tight ? sourcesTop(ctx, s) : grid.contentTop;
+    const h = Math.min(top - 4, Math.max(top - gap, headBottom + 4)); // 제목이 두 줄이면 글이 걸치지 않게 조금 내린다
+    els.unshift({ kind: 'rect', id: `${s.id}.head-band`, x: 0, y: 0, w: grid.W, h, fill: headBand.color, decor: true, chrome: true, bleed: true });
+  }
+  if (pageRule && !els.some((el) => el.bleed)) {
+    const y = grid.titleY - grid.labelGap - tokens.style('caption').lineSpacing - grid.labelGap;
+    els.unshift({ kind: 'line', id: `${s.id}.page-rule`, x1: grid.mx, y1: y, x2: grid.W - grid.mx, y2: y, color: pageRule.color, width: pageRule.width, decor: true, chrome: true });
+  }
+  return els;
+}
+
 function buildSlide(base, s) {
   const pat = PATTERNS[s.pattern];
   const ctx = {
@@ -201,8 +226,10 @@ function buildSlide(base, s) {
     foot: base.cites ? base.cites.tracker(s, base.issues) : base.deck.citations === 'none' ? silentTracker(base.store, base.issues, s.id) : footnoteTracker(base.store, base.deckSources, base.issues, s.id),
   };
   const els = [];
+  let headBottom = 0;
   if (pat.chrome) {
     const h = header(ctx, s);
+    headBottom = h.bottom;
     els.push(...h.els);
     const full = pat.tight ? { ...area(ctx), y: sourcesTop(ctx, s) } : area(ctx);
     if (pat.tight) full.h = full.bottom - full.y;
@@ -230,17 +257,17 @@ function buildSlide(base, s) {
   const sizes = new Set();
   for (const el of els) if (el.kind === 'text' && el.role !== 'source' && !el.chrome) for (const p of el.layout.paras) sizes.add(p.style.size);
   if (sizes.size > 4) ctx.issue('error', s.id, `글자 크기 ${sizes.size}단계(${[...sizes].join('·')}pt) > 4(DS-10)`, 'DS-10');
-  return { s, pat, els, master: pat.master(s), foot: ctx.foot };
+  return { s, pat, els: dress(ctx, pat, s, els, headBottom), master: pat.master(s, base.tokens), foot: ctx.foot };
 }
 
 /**
  * 장마다 요소를 계산한다(파일은 쓰지 않는다) — build는 PPTX로, 미리보기(preview/svg.js)는 SVG로 그린다.
- * opts = { deckDir, spec(경로) } · 반환: { errors } 또는 { errors: [], spec, tokens, grid, slides: [{ s, els, master, foot }], issues, deckSources, cites }
+ * opts = { deckDir, spec(경로) | data(읽은 spec) } · 반환: { errors } 또는 { errors: [], spec, tokens, grid, slides: [{ s, els, master, foot }], issues, deckSources, cites }
  */
 export function compose(opts) {
   const { deckDir } = opts;
   const specPath = opts.spec || path.join(deckDir, '03_spec', 'deck.yaml');
-  const { spec, errors } = loadSpec(specPath);
+  const { spec, errors } = opts.data ? checkSpec(opts.data) : loadSpec(specPath);
   if (errors.length) return { errors };
   const tokens = loadTokens({ deck: spec.deck });
   const grid = makeGrid(tokens);
@@ -338,6 +365,7 @@ export async function build(opts) {
   fs.rmSync(tmp, { force: true });
   await applyTheme(out, tokens.themeColors(spec.deck.title));
   await applyChartPlans(out, plans);
+  await linkTheme(out, tokens);
 
   const layout = {
     deck: spec.deck.title,

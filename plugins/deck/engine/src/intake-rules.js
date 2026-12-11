@@ -31,3 +31,8 @@ export const screenMode = (b = {}) => (b.mode === 'read' && b.density === 'dense
 export function intakeNotes(schema, values) {
   return (schema?.notes || []).filter((n) => Object.entries(n.when || {}).every(([k, v]) => String(values?.[k] ?? '') === String(v))).map((n) => n.text);
 }
+
+/** 지금 고른 값에서 이 칸을 보일지(only_if — 숫자 칸의 min · max). 안 보이는 칸은 기본값으로 돌아간다 */
+export function isOffered(field, values) {
+  return Object.entries(field?.only_if || {}).every(([k, r]) => Number(values?.[k]) >= (r.min ?? -Infinity) && Number(values?.[k]) <= (r.max ?? Infinity));
+}

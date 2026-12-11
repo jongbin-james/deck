@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import * as yaml from 'js-yaml';
-import { loadTokens, readFrontmatter } from './tokens.js';
+import { LOOKS, loadTokens, readFrontmatter } from './tokens.js';
 import { makeGrid } from './grid.js';
 import { commaSplits, loadSpec } from './spec.js';
 import { layoutText, factRefs, plainText } from './text.js';
@@ -12,6 +12,7 @@ import { PATTERNS, slideCharts, slideTables } from './patterns/index.js';
 import { panelSignature, panelsTextOnly } from './patterns/panels.js';
 import { leadLines, NOTE_MAX } from './patterns/common.js';
 import { factsCheck, FACT_TYPES } from './progress.js';
+import { quickMax } from './intake.js';
 import { checkStepIcons } from './icons.js';
 import { chartFacts } from './charts.js';
 
@@ -37,19 +38,19 @@ export const RULES = [
   { id: 'DS-40', on: 'deck.yaml', level: 'warn', what: '표만 있는 장(강조 행·강조 열·aside·takeaway 없음) · 글 · 목록 칸만 있는 panels(숫자 띠 없음) — 시각 중심 없음(AT-25)' },
   { id: 'DS-42', on: 'deck.yaml', level: 'warn', what: '글 문단(note)이 장당 2개 초과' },
   { id: 'AT-04', on: 'deck.yaml', level: 'warn', what: 'deck.accent가 브리프의 강조색과 다름(강조색은 착수 때 정함)' },
-  { id: 'AT-22', on: 'deck.yaml', level: 'error', what: '디자인 값(design/base.yaml)에 등록하지 않은 서체' },
+  { id: 'AT-22', on: 'deck.yaml', level: 'error', what: '쓸 수 없는 제목 서체(이 PC에 없거나 600 굵기가 없음)' },
   { id: 'DS-30', on: 'deck.yaml · storyline', level: 'error', what: '부제 줄 수가 한도를 넘음(제목 1줄이면 2줄, 2줄이면 1줄 — DS-12) · 머리(라벨·제목·부제)가 본문 시작선을 침범(엔진 측정)' },
   { id: 'RS-01', on: 'deck.yaml · storyline · facts', level: 'error', what: 'facts.yaml에 없는 사실 ID를 참조 · 사실에 출처 없음' },
   { id: 'RS-11', on: 'facts', level: 'error', what: '자료 집계(derived) 사실에 calc 또는 locator가 없음' },
   { id: 'RS-02', on: 'deck.yaml', level: 'error', what: '차트 값 ≠ 연결한 사실의 값 — 사실 value가 목록이면 개수 · 순서 · 값이 모두 같아야 하고, 값 하나면 계열 안에 그 값이 있으면 된다. 단위도 사실 그대로(백만 원을 만 원으로 바꾸려면 사실부터)' },
   { id: 'SL-09', on: 'storyline', level: 'warn', what: '본문 장 수(표지 · 목차 · 간지 · 진술 · 맺음 · 출처 장 제외)가 brief.length(「내외」)와 20% 넘게 다름' },
-  { id: 'DS-34', on: 'deck.yaml', level: 'error', what: 'deck.density가 브리프 density와 다름' },
+  { id: 'DS-34', on: 'deck.yaml', level: 'error', what: 'deck.density · deck.look · 제목 서체가 브리프와 다름' },
   { id: 'DS-35', on: 'deck.yaml', level: 'warn', what: '출처 위첨자가 숫자 · 부호 · % 뒤, 숫자 · 한 글자 단위 앞, 낱말 가운데, 숫자 + 단위 뒤 문장 중간에 붙음(「6.7²⁻¹」 「18%⁵⁻²」 「PLT⁵⁻¹는」 「9일⁵⁻⁴ 만에」 — 표 칸 제외)' },
   { id: 'SIZE', on: 'deck.yaml', level: 'error', what: 'deck.size가 브리프 size와 다름(슬라이드 크기는 브리프를 따른다)' },
   { id: 'DS-36', on: 'brief.md', level: 'warn', what: 'size a4(출력 · 제출용)인데 mode present(발표형)' },
   { id: 'DS-37', on: 'deck.yaml', level: 'warn', what: '브리프에 로고(brand.logo)가 있는데 deck.logo가 비었음 · deck.logo · logo-dark 파일이 없음' },
   { id: 'DV-09', on: 'deck.yaml', level: 'warn', what: 'deck.citations가 브리프 citations(출처 표기)와 다름 — 비운 deck.citations는 footer로 본다' },
-  { id: 'BRIEF', on: 'brief.md', level: 'error', what: '앞머리 형식(mode · size · research · citations · effort(작업 깊이) · brand.accent hex · brand.logo 파일(PNG · JPG, 있는 파일) · confidential_terms 목록)' },
+  { id: 'BRIEF', on: 'brief.md', level: 'error', what: '앞머리 형식(mode · size · research · citations · effort(작업 깊이) · look(모습) · flow(확인 방식) · brand.accent hex · brand.logo 파일(PNG · JPG, 있는 파일) · confidential_terms 목록)' },
 ];
 
 const SKELETON = { minBody: 8, maxShare: 0.25, maxBand: 0.3 }; // AT-26 기준 — DESIGN.md AT-26과 같다
@@ -188,6 +189,9 @@ function lintSpec(file, add) {
   const briefDensity = brief?.density || 'standard';
   const deckDensity = spec.deck.density || 'standard';
   if (brief && briefDensity !== deckDensity) add('error', 'DS-34', 'deck.density', `deck.density ${deckDensity} ≠ 브리프 density ${briefDensity} — 브리프를 따릅니다`);
+  const briefFont = String(brief?.brand?.display_font || '').trim();
+  if (briefFont && !spec.deck.fonts?.display) add('warn', 'DS-34', 'deck.fonts', `브리프 제목 서체(${briefFont})가 deck.fonts.display에 없습니다 — fonts: { display: ${briefFont} }`);
+  if (brief && (brief.look || 'base') !== (spec.deck.look || 'base')) add('error', 'DS-34', 'deck.look', `deck.look ${spec.deck.look || 'base'} ≠ 브리프 look ${brief.look || 'base'} — 브리프를 따릅니다`);
   // DS-37 로고: 브리프 로고는 deck.logo로(표지 · 맺음 장)
   if (brief?.brand?.logo && !spec.deck.logo) add('warn', 'DS-37', 'deck.logo', `브리프 로고(${brief.brand.logo})가 있는데 deck.logo가 비었습니다 — 표지 · 맺음 장에 로고가 빠집니다`);
   for (const k of ['logo', 'logo-dark']) {
@@ -331,6 +335,7 @@ function lintSpec(file, add) {
 // 강조는 제목(가리키지 않으면 부제)이 그 항목 하나를 짚을 때만 — 단계 설명 · 기능 · 구성 요소 · 상태 종류 같은 나열은 같은 무게로 둔다.
 // 항목 이름의 낱말이 제목에 얼마나 나오는지를 견주어, 강조 항목이 다른 항목보다 뚜렷이 짚이지 않으면 주의한다(차트 강조 · 숫자 띠 · 목차 현재 챕터는 따로 본다).
 const HL_PARTICLE = /(으로|에서|과|와|의|을|를|은|는|이|가|로|에|도|만)$/;
+const HL_MEASURE = /([가-힣])(율|률|액|량)$/; // 재는 말 꼬리 — 제목의 「노쇼 절반 감소」는 「노쇼율」을 짚은 것
 const HL_NOTE = /\[\^[^\]]*\]/g; // 각주 표시
 const HL_AFTER = /(후|뒤|이후|개선 후|도입 후|after|to-be|목표)\s*$/i; // 바꾼 뒤 · 목표 칸 — 전/후 짝에서 뒤쪽 강조는 이유가 있다
 const HL_BEFORE = /(전|이전|기존|현재|before|as-is)\s*$/i;
@@ -340,6 +345,7 @@ function words(label) {
     .split(/[\s()（）「」『』\[\],·:/]+/)
     .map((w) => w.replace(/[.]$/, ''))
     .map((w) => (w.length > 2 && HL_PARTICLE.test(w) ? w.replace(HL_PARTICLE, '') : w))
+    .map((w) => (w.length > 2 && HL_MEASURE.test(w) ? w.replace(HL_MEASURE, '$1') : w))
     .filter((w) => w.length >= 2 || /^[A-Za-z0-9]$/.test(w));
 }
 // 낱말이 글에 있나 — 한글은 붙어 나와도(조사) 맞고, 영문 · 숫자는 앞뒤가 다른 영문 · 숫자 · 기호로 이어지지 않을 때만(「A」가 「A+」에 맞지 않게)
@@ -487,6 +493,9 @@ function lintBrief(file, add) {
   }
   if (b.mode && !['present', 'read'].includes(b.mode)) add('error', 'BRIEF', 'brief.mode', 'present 또는 read');
   if (b.density && !['standard', 'dense'].includes(b.density)) add('error', 'BRIEF', 'brief.density', 'standard 또는 dense');
+  if (b.look && !LOOKS.includes(b.look)) add('error', 'BRIEF', 'brief.look', LOOKS.join(' · '));
+  if (b.flow && !['standard', 'quick'].includes(b.flow)) add('error', 'BRIEF', 'brief.flow', 'standard 또는 quick');
+  if (b.flow === 'quick' && !(Number(b.length) <= quickMax())) add('error', 'BRIEF', 'brief.flow', `빠른 모드(목차 확인 건너뛰기)는 본문 ${quickMax()}장 이하에서만 씁니다`);
   if (b.density === 'dense' && b.mode === 'present') add('error', 'BRIEF', 'brief.density', '조밀 모드는 read에서만(DESIGN.md §4.2)');
   const acc = b.brand?.accent;
   if (acc && !/^#?[0-9A-Fa-f]{6}$/.test(String(acc))) add('error', 'BRIEF', 'brief.brand.accent', `6자리 hex여야 합니다: ${acc}`);

@@ -1,9 +1,10 @@
 // design/base.yaml → 엔진 토큰. 엔진이 쓰는 디자인 값은 모두 여기서 나온다(코드에 하드코딩 금지).
-// 덱별로 바꿀 수 있는 것은 강조색(deck.accent · 옅은 면 deck.accentSoft)과 제목 서체(deck.fonts.display)뿐이다.
+// 덱별로 바꿀 수 있는 것은 모습(deck.look — design/looks) · 강조색(deck.accent · 옅은 면 deck.accentSoft) · 제목 서체(deck.fonts.display)뿐이다.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as yaml from 'js-yaml';
+import { titleFont } from './fonts.js';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 /** 플러그인으로 설치된 엔진인가(배포판). 플러그인 폴더는 업데이트 때 통째로 바뀌므로 덱은 사용자 프로젝트에 쓴다 */
@@ -24,6 +25,9 @@ function findProject(start) {
 export const PROJECT = process.env.DECK_PROJECT || process.env.CLAUDE_PROJECT_DIR || (IS_PLUGIN ? findProject(process.cwd()) : ROOT);
 /** 디자인 값의 정본 */
 export const DESIGN_PATH = path.join(ROOT, 'design', 'base.yaml');
+/** 모습 — 정본 위에 색 · 면 · 모서리 · 선만 덮어쓰는 파일들. 이름은 파일 이름(base = 정본 그대로) */
+const LOOKS_DIR = path.join(ROOT, 'design', 'looks');
+export const LOOKS = ['base', ...(fs.existsSync(LOOKS_DIR) ? fs.readdirSync(LOOKS_DIR).filter((f) => f.endsWith('.yaml')).map((f) => f.slice(0, -5)).sort() : [])];
 /**
  * 회사 디자인 — 정본 위에 덮어쓰는 파일. DECK_DESIGN → 프로젝트의 deck-design.yaml(바꿀 칸만) → deck-design.md(0.5.0까지의 방식: 앞머리 YAML).
  * 개발용 하네스(PROJECT = ROOT)에서는 쓰지 않는다
@@ -159,18 +163,26 @@ export class Tokens {
     };
   }
 
+  /** 모습의 면 · 선(skin) — 쓰지 않는 칸은 null */
+  skin() {
+    const t = this.fm.skin || {};
+    const on = (v) => (v && typeof v === 'object' ? v : null);
+    return { faceLine: on(t['face-line']), pageRule: on(t['page-rule']), infoRule: on(t['info-rule']), headBand: on(t['head-band']), field: on(t.field), darkFrames: Array.isArray(t['dark-frames']) ? t['dark-frames'] : [] };
+  }
+
   /** 테마 major(제목) / minor(본문) 서체 이름 */
   themeFonts() {
     return { major: this.face('display', 600).ooxml, minor: this.face('text', 400).ooxml };
   }
 
-  /** apply_theme.js에 넘길 12색 — lt1(배경 1)은 흰 면(surface), lt2(배경 2)는 연회색 바탕(bg) */
+  /** apply_theme.js에 넘길 12색 — lt1(배경 1)은 흰색, lt2(배경 2)는 바탕과 면 가운데 흰색이 아닌 쪽(둘 다 희면 옅은 선 색) */
   themeColors(name) {
     const c = (k) => this.color(k);
+    const [lt1, lt2] = c('surface') === 'FFFFFF' ? [c('surface'), c('bg') === 'FFFFFF' ? c('line-soft') : c('bg')] : [c('bg'), c('surface')];
     return {
       name,
       colors: {
-        dk1: c('ink'), lt1: c('surface'), dk2: c('ink-2'), lt2: c('bg'),
+        dk1: c('ink'), lt1, dk2: c('ink-2'), lt2,
         accent1: c('accent'), accent2: c('chart-context'), accent3: c('chart-context-2'), accent4: c('ink-2'),
         accent5: c('line'), accent6: c('ink'), hlink: c('ink'), folHlink: c('ink-2'),
       },
@@ -183,6 +195,7 @@ export class Tokens {
  * deck = deck.yaml의 deck 칸: { mode: present|read, accent, fonts: { display, families } }
  */
 const DENSITY_GROUPS = ['grid', 'card', 'diagram', 'table', 'chart', 'kpi', 'panel', 'image', 'gantt'];
+const LOOK_GROUPS = ['colors', 'radius', 'stroke', 'emphasis', 'card', 'diagram', 'plot', 'panel', 'table', 'skin'];
 const SIZE_GROUPS = ['canvas', ...DENSITY_GROUPS];
 export const SIZES = ['16x9', '4x3', 'a4'];
 
@@ -196,7 +209,8 @@ export function deepMerge(base, over) {
 
 export function loadTokens({ designPath = DESIGN_PATH, override = designOverride(), deck = {} } = {}) {
   let fm = readDesign(designPath);
-  if (override) fm = deepMerge(fm, readDesign(override));
+  const look = deck.look || 'base';
+  if (!LOOKS.includes(look)) throw new Error(`look은 ${LOOKS.join(' · ')} 가운데 하나: ${look}`);
   const mode = deck.mode || 'read';
   if (!['present', 'read'].includes(mode)) throw new Error(`mode는 present 또는 read: ${mode}`);
   // 조밀 모드(DESIGN.md §4.2 · density.dense) — read에서만. 덮어쓰기는 허용 묶음만(색 · 서체 · 글자 크기는 두 모드가 같다)
@@ -208,6 +222,11 @@ export function loadTokens({ designPath = DESIGN_PATH, override = designOverride
     fm = { ...fm };
     for (const [k, v] of Object.entries(over || {})) fm[k] = deepMerge(fm[k], v);
   };
+  if (look !== 'base') {
+    const { label, about, ...over } = readDesign(path.join(LOOKS_DIR, `${look}.yaml`));
+    merge(over, LOOK_GROUPS, `looks/${look}`);
+  }
+  if (override) fm = deepMerge(fm, readDesign(override)); // 회사 디자인은 모습보다 나중 — 회사가 정한 값이 이긴다
   if (density === 'dense') {
     if (mode !== 'read') throw new Error('조밀 모드(density: dense)는 read 모드에서만 씁니다');
     merge(fm.density?.dense, DENSITY_GROUPS, 'density.dense');
@@ -222,20 +241,37 @@ export function loadTokens({ designPath = DESIGN_PATH, override = designOverride
   for (const k of REQUIRED) if (!fm[k]) throw new Error(`디자인 값(design/base.yaml)에 ${k} 칸이 없습니다`);
   for (const r of ROLES) if (!fm.type[r]) throw new Error(`디자인 값 type에 ${r} 역할이 없습니다`);
   const colors = {};
-  for (const [k, v] of Object.entries(fm.colors)) colors[k] = normHex(v);
+  const tints = {}; // 강조색을 흰색에 섞은 색 — 테마 색으로 이을 때 쓴다(post/theme.js)
+  const mixed = Object.entries(fm.colors).filter(([, v]) => v && typeof v === 'object');
+  for (const [k, v] of Object.entries(fm.colors)) if (!v || typeof v !== 'object') colors[k] = normHex(v);
   if (deck.accent) colors.accent = normHex(deck.accent);
+  // { color, mix } — 그 색을 흰색에 mix만큼 섞은 색. 강조색이 정해진 뒤에 계산한다
+  for (const [k, v] of mixed) {
+    colors[k] = mixHex(colors[v.color] ?? normHex(v.color), 'FFFFFF', v.mix);
+    if (v.color === 'accent') tints[k] = { hex: colors[k], mix: v.mix };
+  }
   // 옅은 강조 면: 덱이 주면 그 값(Tailwind 50–100 단계), 아니면 강조색을 흰 면(surface)에 섞는다 — 연회색 바탕에 섞으면 탁해진다
-  colors['accent-soft'] = deck.accentSoft ? normHex(deck.accentSoft) : mixHex(colors.accent, colors.surface, fm.emphasis['soft-mix']);
+  const paper = mixed.some(([k]) => k === 'surface') ? 'FFFFFF' : colors.surface; // 면 자체가 강조색 계열이면 흰색에 섞는다
+  colors['accent-soft'] = deck.accentSoft ? normHex(deck.accentSoft) : mixHex(colors.accent, paper, fm.emphasis['soft-mix']);
+  if (!deck.accentSoft && paper === 'FFFFFF') tints['accent-soft'] = { hex: colors['accent-soft'], mix: fm.emphasis['soft-mix'] };
   const fonts = structuredClone(fm.fonts);
   if (deck.fonts?.families) Object.assign(fonts.families, deck.fonts.families);
   if (deck.fonts?.display) {
     const id = deck.fonts.display;
     const found = Object.entries(fonts.families).find(([k, f]) => k === id || f.label === id);
-    if (!found) throw new Error(`제목 서체 ${id}가 디자인 값 fonts.families에 없습니다. DESIGN.md §3.4 절차로 등록하세요.`);
-    fonts.display = found[0];
+    if (found) fonts.display = found[0];
+    else {
+      // 등록하지 않은 서체는 이 PC에 설치된 것에서 이름으로 찾는다(DESIGN.md §3.4)
+      const t = titleFont(id);
+      if (!t.ok) throw new Error(`제목 서체 ${id}를 쓸 수 없습니다 — ${t.why}. 서체를 설치하거나 다른 서체로 바꾸세요(DESIGN.md §3.4)`);
+      fonts.families[t.id] = t.family;
+      fonts.display = t.id;
+    }
   }
   const t = new Tokens(fm, { mode, colors, fonts });
   t.density = density;
+  t.look = look;
+  t.tints = tints;
   t.size = size;
   t.layout = layout; // pptxgenjs 내장 크기 이름 — 없으면 render가 canvas로 정의
   t.citations = ['chapter', 'none'].includes(deck.citations) ? deck.citations : 'number'; // 출처 위첨자 번호 모양(「2-13」 · 「1」 · 없음) — 줄 예측의 위첨자 폭

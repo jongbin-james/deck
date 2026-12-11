@@ -44,7 +44,15 @@ export function storyAnswer(dir, review, rel, counts) {
 
 export function draftAnswer(dir, review, rel) {
   const n = review.comments.length + (review.overall ? 1 : 0);
-  if (review.action === 'comments') return { answer: `의견 ${n}개를 남겼습니다`, context: [`${review.version} 시안 의견 ${n}개(${rel}):\n${commentLines(dir, review)}`, importHint(rel, n), '모두 반영해 새 판을 고정한 뒤 「시안 확인」을 다시 묻습니다.'].join('\n\n') };
+  const k = review.edits?.length || 0;
+  const apply = k ? `사용자가 시안 화면에서 제목 · 부제를 직접 고쳤습니다(${k}장). 먼저 deck draft apply ${rel} 로 목차와 deck.yaml에 그대로 옮깁니다(손으로 옮기지 않음). 그 문구는 사용자 것이라 바꾸지 않습니다.` : '';
+  if (k && review.action !== 'comments') {
+    return {
+      answer: `제목 · 부제 ${k}장을 고쳤습니다. 고친 대로 마무리해 주세요`,
+      context: [apply, '옮긴 뒤 deck render로 다시 그립니다. 넘치거나 겹치는 장이 없으면 deck snapshot으로 새 판을 고정하고, 같은 시안을 다시 묻지 말고 승인을 남긴 뒤(deck done 4 --confirm "사용자가 제목을 고쳐 승인", 이미 5단계면 deck reopen 4 뒤에) deck finalize까지 이어서 한 다음 「최종본 확인」을 묻습니다.', '넘치는 장이 있으면 문구를 고치지 말고 줄인 안을 AskUserQuestion으로 보여 줍니다.'].join('\n\n'),
+    };
+  }
+  if (review.action === 'comments') return { answer: `의견 ${n}개를 남겼습니다${k ? '(직접 고친 제목도 있음)' : ''}`, context: [...(apply ? [apply] : []), `${review.version} 시안 의견 ${n}개(${rel}):\n${commentLines(dir, review)}`, importHint(rel, n), '모두 반영해 새 판을 고정한 뒤 「시안 확인」을 다시 묻습니다.'].join('\n\n') };
   return { answer: '승인합니다. 마무리해 주세요', context: `${review.version} 시안을 승인했습니다. 승인을 남기고(deck done 4 --confirm "…", 이미 5단계면 생략) deck finalize까지 이어서 한 뒤 「최종본 확인」을 묻습니다.` };
 }
 

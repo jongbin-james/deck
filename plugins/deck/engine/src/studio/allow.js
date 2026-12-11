@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-const SUB = new Set(['init', 'use', 'progress', 'done', 'reopen', 'wait', 'received', 'note', 'lint', 'facts', 'story', 'patterns', 'icons', 'logo', 'build', 'pdf', 'shots', 'preview', 'layout', 'check', 'render', 'snapshot', 'finalize', 'feedback', 'lessons', 'exemplar', 'effort', 'doctor', 'studio', 'help']);
+const SUB = new Set(['init', 'use', 'progress', 'done', 'reopen', 'wait', 'received', 'note', 'lint', 'facts', 'story', 'draft', 'brand', 'patterns', 'icons', 'logo', 'build', 'pdf', 'shots', 'preview', 'layout', 'check', 'render', 'snapshot', 'finalize', 'feedback', 'lessons', 'exemplar', 'effort', 'doctor', 'studio', 'help']);
 const PROTECTED = /(^|[/\\])(progress\.json|feedback\.jsonl|feedback\.md|auto-report\.json|chat\.jsonl)$|[/\\](04_out|00_inbox|05_qa[/\\]review)([/\\]|$)/;
 
 /**
@@ -87,7 +87,20 @@ export function isDeckCommand(cmd, { root, decksDir, deck, cwd }) {
 /** 보기만 하는 셸 명령 하나인가 — 보는 곳이 모두 정해 둔 폴더 안일 때만 */
 export function isReadCommand(cmd, dirs, cwd) {
   const w = shellWords(String(cmd).replace(/\s+2>\s?\/dev\/null\s*$/, ''));
-  if (!w || !['ls', 'cat', 'head', 'tail', 'wc', 'grep'].includes(w[0])) return false;
+  if (!w) return false;
+  if (w[0] === 'find') {
+    // 찾아서 보여 주기만 하는 꼴 — 앞은 폴더, 뒤는 거르는 조건만(-exec · -delete · -fprint처럼 실행하거나 쓰는 것은 여기 없으므로 묻는다)
+    const at = w.findIndex((a, i) => i > 0 && a.startsWith('-'));
+    const from = w.slice(1, at < 0 ? undefined : at);
+    const cond = at < 0 ? [] : w.slice(at);
+    // 앞에서부터 차례로 — 값 자리를 건너뛰며 읽어야 「-name -type -delete」의 -delete가 값으로 보이지 않는다
+    for (let i = 0; i < cond.length; i++) {
+      if (/^-(type|name|iname|path|ipath|maxdepth|mindepth|size|mtime|mmin)$/.test(cond[i])) i += 1;
+      else if (!/^-(print|not|o|or|a|and|empty)$/.test(cond[i])) return false;
+    }
+    return from.length > 0 && from.every((a) => dirs.some((d) => inside(d, path.resolve(cwd, a))));
+  }
+  if (!['ls', 'cat', 'head', 'tail', 'wc', 'grep'].includes(w[0])) return false;
   const grep = w[0] === 'grep';
   // 다음 낱말이 값인 옵션은 줄 수뿐(grep -A 3 · head -n 40). grep의 -f(파일에서 낱말 읽기) · -e는 자리 계산이 달라져 묻는다
   const takesNumber = grep ? /^-[A-Za-z]*[ABCm]$/ : /^(head|tail)$/.test(w[0]) ? /^-[nc]$/ : /^$/;
@@ -148,7 +161,8 @@ export function splitHint(tool, input = {}, { research = 'none' } = {}) {
 export function describe(tool, input = {}, project = '') {
   const rel = (f) => (f ? path.relative(project, path.resolve(project, f)) || f : '');
   const cut = (s, n = 4000) => (s.length > n ? `${s.slice(0, n)} …` : s);
-  const d = String(input.description || '').trim().replace(/[.。]$/, '');
+  const said = String(input.description || '').trim().replace(/[.。]$/, '');
+  const d = /[가-힣]/.test(said) ? said : ''; // 작업자는 설명을 영어로 쓰기도 한다 — 사용자에게는 한국어만 보인다(원문 명령은 아래 그대로)
   if (tool === 'Bash' || tool === 'PowerShell') return { title: d ? `컴퓨터에서 명령을 실행하려고 합니다. ${d}` : '컴퓨터에서 명령을 실행하려고 합니다', detail: cut(String(input.command || '')) };
   if (['Write', 'Edit', 'MultiEdit', 'NotebookEdit'].includes(tool)) return { title: '이 덱 폴더 밖의 파일을 쓰려고 합니다', detail: rel(input.file_path || input.notebook_path) };
   if (tool === 'Read') return { title: '작업 폴더 밖의 파일을 읽으려고 합니다', detail: String(input.file_path || '') };

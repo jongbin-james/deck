@@ -7,7 +7,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import * as yaml from 'js-yaml';
-import { PROJECT, ROOT, readFrontmatter } from './tokens.js';
+import { LOOKS, PROJECT, ROOT, readFrontmatter } from './tokens.js';
+import { quickMax } from './intake.js';
 import { fixedCopy } from './story-apply.js';
 
 export const SCHEMA = 2;
@@ -69,15 +70,19 @@ export function researchOf(deck) {
   return RESEARCH.includes(r) ? r : 'none';
 }
 
+/** 빠른 모드 — 목차 확인을 건너뛰고 시안에서 목차까지 한 번에 확인받는다(brief.flow: quick) */
+export const isQuick = (deck) => brief(deck)?.flow === 'quick';
+
 /** 확인 단계(목차 · 시안)의 승인 대상 해시 — 작업 화면이 「무엇을 보고 답했는지」를 함께 싣는다 */
 export const gateHash = (deck, gate) => sha(gateFiles(deck, gate));
 
 /** 확인 단계마다 승인 대상 파일 */
 export function gateFiles(deck, gate) {
-  if (gate === '목차') return [p(deck, '02_story', 'storyline.md'), p(deck, '01_research', 'facts.yaml')];
+  const story = [p(deck, '02_story', 'storyline.md'), p(deck, '01_research', 'facts.yaml')];
+  if (gate === '목차') return story;
   if (gate === '시안') {
     const v = latestSnapshot(deck);
-    return v ? [p(deck, '04_out', v, 'deck.pptx')] : [p(deck, '04_out', 'missing')];
+    return [v ? p(deck, '04_out', v, 'deck.pptx') : p(deck, '04_out', 'missing'), ...(isQuick(deck) ? story : [])];
   }
   return [];
 }
@@ -96,14 +101,16 @@ function feedbackItems(deck) {
   return [...items.values()];
 }
 
-/** 작업 화면의 새 덱에서 조사를 골랐나 — 그때는 화면이 금지어나 「없음」을 필수로 받는다 */
-function askedOnScreen(deck) {
+/** 작업 화면의 새 덱에서 사용자가 고른 값 */
+function onScreen(deck, key) {
   try {
-    return RESEARCH.slice(1).includes(JSON.parse(read(p(deck, 'intake.json'))).values.research);
+    return JSON.parse(read(p(deck, 'intake.json'))).values[key];
   } catch {
-    return false;
+    return undefined;
   }
 }
+/** 조사를 골랐나 — 그때는 화면이 금지어나 「없음」을 필수로 받는다 */
+const askedOnScreen = (deck) => RESEARCH.slice(1).includes(onScreen(deck, 'research'));
 
 /**
  * 단계별 완료 조건. 반환: [[설명, true|false|null(사람 확인)]]
@@ -128,6 +135,8 @@ export function checks(deck, n, { lab = isLab() } = {}) {
     add('brief.brand.accent는 비우거나 6자리 hex', !!parsed && (!acc || /^#?[0-9A-Fa-f]{6}$/.test(String(acc))));
     add('brief.citations는 비우거나 chapter|footer|none', !b.citations || ['chapter', 'footer', 'none'].includes(String(b.citations)));
     add('brief.effort(작업 깊이)는 비우거나 high|medium|low', !b.effort || ['high', 'medium', 'low'].includes(String(b.effort)));
+    add(`brief.look(모습)은 비우거나 ${LOOKS.join('|')}`, !b.look || LOOKS.includes(String(b.look)));
+    add(`brief.flow(확인 방식)는 비우거나 standard|quick, quick은 본문 ${quickMax()}장 이하에서만`, !b.flow || b.flow === 'standard' || (b.flow === 'quick' && Number(b.length) <= quickMax()));
     const logo = b.brand?.logo;
     add('brief.brand.logo는 비우거나 덱 폴더 안 PNG · JPG 파일', !logo || (/\.(png|jpe?g)$/i.test(String(logo)) && exists(p(deck, String(logo)))));
   }
@@ -154,7 +163,8 @@ export function checks(deck, n, { lab = isLab() } = {}) {
     addLab('story-critique.md 있음(story-critic 결과)', !!crit.trim());
     addLab('story-critique 마지막 줄이 「전 축 PASS」이거나 남은 FAIL을 목차 확인에서 알림', /전 축 PASS\s*$/.test(crit.trim()) ? true : null);
     if (ids.length) addLab('factcheck.md 마지막 줄이 「FAIL 0」', /FAIL 0\s*$/.test(read(p(deck, '02_story', 'factcheck.md')).trim()));
-    add('목차 확인 — 사용자가 목차(제목 목록 · 핵심 수치)를 승인함', null);
+    if (!isQuick(deck)) add('목차 확인 — 사용자가 목차(제목 목록 · 핵심 수치)를 승인함', null);
+    else if (onScreen(deck, 'flow') !== 'quick') add('빠른 모드 — 목차를 따로 확인하지 않기로 사용자가 정함(새 덱 화면에서 고르지 않은 덱)', null);
   }
   if (n === 4) {
     const spec = p(deck, '03_spec', 'deck.yaml');
@@ -450,7 +460,8 @@ export function done(deck, n, { confirm } = {}) {
   }
   st.status = 'done';
   st.done_at = today();
-  const gate = STAGES.find((x) => x.id === n).gate;
+  const isSkipped = n === 3 && isQuick(deck); // 사용자가 보지 않은 목차에 승인을 적지 않는다 — 시안 승인이 함께 묶는다
+  const gate = isSkipped ? null : STAGES.find((x) => x.id === n).gate;
   if (gate) {
     const files = gateFiles(deck, gate);
     st.approval = { gate, hash: sha(files), files: files.map((f) => path.relative(deck, f)), at: now(), note: confirm || '' };
@@ -459,7 +470,18 @@ export function done(deck, n, { confirm } = {}) {
   if (next && next.status === 'todo') next.status = 'doing';
   log(data, n, `완료${confirm ? ` — ${confirm}` : ''}`);
   save(deck, data);
-  return { ok: true, msg: [`${n}단계 ${st.name} 완료${gate ? ` · ${gate} 승인 기록` : ''}`], next: next ? `${next.id}단계 ${next.name}` : null };
+  return { ok: true, msg: [`${n}단계 ${st.name} 완료${gate ? ` · ${gate} 승인 기록` : ''}${isSkipped ? ' · 빠른 모드 — 목차는 시안 확인에서 함께 확인받습니다' : ''}`], next: next ? `${next.id}단계 ${next.name}` : null };
+}
+
+/** 승인한 파일을 사용자가 화면에서 직접 고쳤을 때 승인을 잇는다 — 고치기 직전(before)이 승인한 그대로였을 때만 */
+export function carryApproval(deck, gate, before, why) {
+  const data = load(deck);
+  const st = data.stages.find((s) => s.approval?.gate === gate);
+  if (!st || st.approval.hash !== before) return false;
+  st.approval.hash = sha(gateFiles(deck, gate));
+  log(data, st.id, `승인 이음 — ${why}`);
+  save(deck, data);
+  return true;
 }
 
 export function reopen(deck, n, reason) {

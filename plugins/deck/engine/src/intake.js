@@ -5,12 +5,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { ROOT } from './tokens.js';
-import { briefMode } from './intake-rules.js';
+import { briefMode, isOffered } from './intake-rules.js';
 
 export const SCHEMA_PATH = path.join(ROOT, 'templates', 'intake.schema.json');
 export const MAX_BYTES = 200 * 1024 * 1024;
 
 const loadSchema = () => JSON.parse(fs.readFileSync(SCHEMA_PATH, 'utf8'));
+
+/** 빠른 모드(목차 확인 건너뛰기)를 고를 수 있는 본문 장 수 — schema의 flow 칸 only_if */
+export const quickMax = () => loadSchema().fields.find((f) => f.key === 'flow').only_if.length.max;
 
 /** 파일 이름 정리 — 폴더 · 제어 문자 · 금지 문자를 지우고 120자로. 비면 file */
 export function safeName(name) {
@@ -59,6 +62,7 @@ export function validateFields(raw, schema = loadSchema()) {
     if (f.required && (v === '' || (Array.isArray(v) && !v.length))) errors.push(`${f.label}: 필수`);
     values[f.key] = v;
   }
+  for (const f of schema.fields) if (!isOffered(f, values)) values[f.key] = f.default;
   return { values, errors };
 }
 

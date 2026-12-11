@@ -122,12 +122,12 @@ export const rgbOf = (hex) => [0, 2, 4].map((i) => parseInt(String(hex).replace(
 
 /**
  * 그림의 보이는 픽셀(알파 ≥ 128) 평균 휘도와 바탕 휘도의 비(밝은 쪽 / 어두운 쪽, 1 이상).
- * 투명 픽셀이 거의 없는 그림(사각 바탕 JPG처럼)은 null — 상자 자체가 보이므로 검사하지 않는다
+ * file = 경로 또는 Buffer. 투명 픽셀이 거의 없는 그림(사각 바탕 JPG처럼)은 null — 상자 자체가 보이므로 검사하지 않는다
  */
 export function logoContrast(file, bgHex) {
   let img;
   try {
-    img = decodePNG(fs.readFileSync(file));
+    img = decodePNG(Buffer.isBuffer(file) ? file : fs.readFileSync(file));
   } catch {
     return null;
   }

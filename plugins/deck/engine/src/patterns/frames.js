@@ -29,6 +29,24 @@ function logoEl(ctx, s, dark, where) {
   return im;
 }
 
+/** 어두운 면을 쓰는가 — 장에 적은 값, 없으면 모습의 기본(skin.dark-frames) */
+const isDark = (s, tokens) => s.dark ?? tokens.skin().darkFrames.includes(s.pattern);
+const masterOf = (s, tokens) => (isDark(s, tokens) ? 'FRAME_DARK' : 'FRAME');
+
+/** 표지 · 맺음 장 위쪽 색면(skin.field) — 없는 모습이면 null. 아래에 놓을 것(정보 줄 · 로고)이 없으면 장을 다 채운다 */
+function fieldEl(ctx, s, info) {
+  const f = ctx.tokens.skin().field;
+  const has = (info || []).some(Boolean) || s.logo || ctx.deck?.logo;
+  return f && { kind: 'rect', id: `${s.id}.field`, x: 0, y: 0, w: ctx.grid.W, h: has ? ctx.grid.snap(ctx.grid.H * f.to) : ctx.grid.H, fill: f.color, decor: true, bleed: true };
+}
+
+/** 아래 정보 줄 위 가로선(skin.info-rule) */
+function infoRule(ctx, s, info) {
+  const r = ctx.tokens.skin().infoRule;
+  const y = info && info.y - ctx.grid.gutter / 2;
+  return r && info ? [{ kind: 'line', id: `${s.id}.info-rule`, x1: ctx.grid.mx, y1: y, x2: ctx.grid.W - ctx.grid.mx, y2: y, color: r.color, width: r.width, decor: true }] : [];
+}
+
 function titleBlock(ctx, s, dark, align = 'left') {
   const { grid, tokens } = ctx;
   const t = tone(ctx, dark);
@@ -73,13 +91,14 @@ export const cover = {
   },
   master: () => 'FRAME',
   build(ctx, s) {
-    const els = [];
-    const { el, bottom } = titleBlock(ctx, s, false);
+    const field = fieldEl(ctx, s, s.meta);
+    const els = field ? [field] : [];
+    const { el, bottom } = titleBlock(ctx, s, !!field);
     els.push(el);
-    if (s.subtitle) els.push(subBlock(ctx, `${s.id}.subtitle`, bottom + 16, s.subtitle, false));
+    if (s.subtitle) els.push(subBlock(ctx, `${s.id}.subtitle`, bottom + 16, s.subtitle, !!field));
     const meta = bottomLines(ctx, `${s.id}.meta`, s.meta || [], false);
-    if (meta) els.push(meta);
-    const lg = logoEl(ctx, s, false, 'top');
+    if (meta) els.push(...infoRule(ctx, s, meta), meta);
+    const lg = logoEl(ctx, s, false, field ? 'bottom' : 'top'); // 색면 위에서는 밝은 면용 로고가 묻힌다
     if (lg) els.push(lg);
     return els;
   },
@@ -97,17 +116,18 @@ export const section = {
       dark: { type: 'boolean' },
     },
   },
-  master: (s) => (s.dark ? 'FRAME_DARK' : 'FRAME'),
+  master: masterOf,
   build(ctx, s) {
     const els = [];
-    const t = tone(ctx, s.dark);
+    const dark = isDark(s, ctx.tokens);
+    const t = tone(ctx, dark);
     if (s.number != null) {
       const ls = ctx.tokens.style('lead').lineSpacing;
       els.push(text(ctx, `${s.id}.number`, 'lead', { x: ctx.grid.mx, y: frameTitleY(ctx) - ls - 8, w: ctx.grid.span(0, 4).w }, [String(s.number)], { maxLines: 1, color: t.ink2 }));
     }
-    const { el, bottom } = titleBlock(ctx, s, s.dark);
+    const { el, bottom } = titleBlock(ctx, s, dark);
     els.push(el);
-    if (s.lead) els.push(subBlock(ctx, `${s.id}.lead`, bottom + 16, s.lead, s.dark, 'left', 1));
+    if (s.lead) els.push(subBlock(ctx, `${s.id}.lead`, bottom + 16, s.lead, dark, 'left', 1));
     return els;
   },
 };
@@ -124,14 +144,15 @@ export const statement = {
       dark: { type: 'boolean' },
     },
   },
-  master: (s) => (s.dark ? 'FRAME_DARK' : 'FRAME'),
+  master: masterOf,
   build(ctx, s) {
     const els = [];
     const align = s.align || 'left';
-    const { el, bottom } = titleBlock(ctx, s, s.dark, align);
+    const dark = isDark(s, ctx.tokens);
+    const { el, bottom } = titleBlock(ctx, s, dark, align);
     if (align === 'center' && el.layout.lines > 1) ctx.issue('warn', el.id, '가운데 정렬 진술이 2줄입니다 — 왼쪽 정렬로 바꾸세요', 'DS-15');
     els.push(el);
-    if (s.sub) els.push(subBlock(ctx, `${s.id}.sub`, bottom + 16, s.sub, s.dark, align));
+    if (s.sub) els.push(subBlock(ctx, `${s.id}.sub`, bottom + 16, s.sub, dark, align));
     return els;
   },
 };
@@ -149,15 +170,17 @@ export const closing = {
       logo: { type: 'string' },
     },
   },
-  master: (s) => (s.dark ? 'FRAME_DARK' : 'FRAME'),
+  master: masterOf,
   build(ctx, s) {
-    const els = [];
-    const { el, bottom } = titleBlock(ctx, s, s.dark);
+    const dark = isDark(s, ctx.tokens);
+    const field = dark ? null : fieldEl(ctx, s, s.contact);
+    const els = field ? [field] : [];
+    const { el, bottom } = titleBlock(ctx, s, dark || !!field);
     els.push(el);
-    if (s.sub) els.push(subBlock(ctx, `${s.id}.sub`, bottom + 16, s.sub, s.dark));
-    const c = bottomLines(ctx, `${s.id}.contact`, s.contact || [], s.dark);
-    if (c) els.push(c);
-    const lg = logoEl(ctx, s, !!s.dark, 'bottom');
+    if (s.sub) els.push(subBlock(ctx, `${s.id}.sub`, bottom + 16, s.sub, dark || !!field));
+    const c = bottomLines(ctx, `${s.id}.contact`, s.contact || [], dark);
+    if (c) els.push(...infoRule(ctx, s, c), c);
+    const lg = logoEl(ctx, s, dark, 'bottom');
     if (lg) els.push(lg);
     return els;
   },

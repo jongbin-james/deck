@@ -168,7 +168,10 @@ function progress(ctx, s, box, id) {
   const W = box.w - nameW - tW;
   const trackH = pt.band;
   const gap = Math.min(trackH * 2, Math.max(trackH * 0.75, (box.h - n * trackH) / n));
-  const top = box.y + (box.h - (n * trackH + (n - 1) * gap)) / 2;
+  const used = n * trackH + (n - 1) * gap;
+  const top = box.y + (box.h - used) / 2;
+  // 견줄 목표가 없고 항목도 적으면 얇은 막대 한두 줄만 자리에 떠 있다 — 유형 고르기 표대로 막대나 큰 숫자로
+  if (!tgt && used < box.h / 2) ctx.issue('warn', id, `목표 계열이 없는 진척 막대 ${n}개 — 얇은 막대만 떠 보입니다. 막대(bar-h)나 큰 숫자 카드(cards)로(DV-15)`, 'DV-15');
   const X = (v) => x0 + (W * v) / max;
   const tickOver = tokens.fm.stroke.data * 2;
   cats.forEach((cat, i) => {

@@ -483,6 +483,25 @@ const COMMANDS = {
     return errors ? 1 : 0;
   },
 
+  /** draft apply <의견 파일> — 사용자가 시안 화면에서 고친 제목 · 부제를 목차와 deck.yaml에 그대로 옮김 */
+  async draft(pos) {
+    if (pos[0] !== 'apply' || !pos[1]) throw new Error('사용: deck draft apply <05_qa/review/draft-N.json> [덱]');
+    const P = await import('./progress.js');
+    const { applyDraftReview } = await import('./draft-apply.js');
+    const deck = resolveDeck(pos[2]);
+    const { file, review } = P.loadReview(deck, pos[1]);
+    const r = applyDraftReview(deck, review, file);
+    if (r.already) {
+      console.log(`이미 옮긴 파일입니다(${r.at})`);
+      return 0;
+    }
+    console.log(`목차와 deck.yaml에 옮김: ${r.edited.join(', ')}${r.carried ? ' · 목차 승인은 그대로 이어집니다' : ''}`);
+    if (r.notInStory.length) console.log(`  목차에 없는 장이라 deck.yaml에만: ${r.notInStory.join(', ')}`);
+    for (const l of r.lost) console.log(`  ${l.id}: 출처 번호 ${l.marks.join(' ')}가 붙던 낱말이 없어져 뺐습니다 — 남은 숫자에 근거가 필요하면 다시 답니다`);
+    console.log('  이제 deck render로 다시 그려 넘치는 장이 없는지 봅니다');
+    return 0;
+  },
+
   /** 스토리라인 제목만 차례로 — 가로 논리 점검 · 목차 확인 질문용. apply: 화면에서 고친 목차를 그대로 옮김 */
   async story(pos) {
     if (pos[0] === 'apply') {
@@ -699,6 +718,31 @@ const COMMANDS = {
     return selftest({ live: !!flags.live });
   },
 
+  /** brand <회사 PPTX> [--out 폴더] — 색 · 제목 서체 · 사이즈를 보여 주고 로고 후보를 폴더에 저장(원본은 읽기만) */
+  async brand(pos, flags) {
+    const file = pos[0] && path.resolve(pos[0]);
+    if (!file || !fs.existsSync(file)) {
+      console.log('사용: deck brand <회사 PPTX> [--out 로고를 저장할 폴더]');
+      return 1;
+    }
+    const { extractBrand } = await import('./brand.js');
+    const { titleFont } = await import('./fonts.js');
+    const b = await extractBrand(file);
+    console.log(`사이즈 ${b.size} · ${b.slides}장`);
+    console.log(`색: ${b.colors.map((c) => `#${c.hex}${c.from === 'theme' ? '(테마에만 있음)' : ''}`).join(' · ') || '두드러진 색 없음'}`);
+    const f = b.font && titleFont(b.font);
+    console.log(`제목 서체: ${f ? `${f.name} — ${/^pretendard$/i.test(f.name) ? '기본 서체와 같음' : f.ok ? '쓸 수 있음(brief brand.display_font)' : f.why}` : '따로 정한 서체 없음'}`);
+    if (flags.out && b.logos.length) fs.mkdirSync(path.resolve(String(flags.out)), { recursive: true });
+    for (const [i, l] of b.logos.entries()) {
+      const to = flags.out && path.join(path.resolve(String(flags.out)), `logo-${i + 1}${path.extname(l.name).toLowerCase()}`);
+      if (to && fs.existsSync(to)) throw new Error(`이미 있습니다: ${to}`);
+      if (to) fs.writeFileSync(to, l.data);
+      console.log(`로고 후보 ${i + 1}: ${l.width}×${l.height}px${l.isLight ? ' · 밝은 로고(어두운 바탕용)' : ''}${to ? ` → ${path.relative(process.cwd(), to)}` : ''}`);
+    }
+    if (!b.logos.length) console.log('로고 후보: 없음');
+    return 0;
+  },
+
   /** logo ink <파일> [--color hex|토큰] [덱] — 보이는 픽셀을 한 색으로 칠한 가공본을 같은 폴더에 새 파일로(원본은 그대로, DS-37) */
   async logo(pos, flags) {
     const [sub, file] = pos;
@@ -746,7 +790,8 @@ const HELP = `사용: deck <명령> [인자] [덱] [옵션]   (덱을 빼면 이
   use <덱> · progress [--stages|--all] · done N [--confirm "사유"] · reopen N --reason "…"
   wait "무엇" · received "무엇" · note "한 줄"
 리서치·검사
-  facts check|merge · story · story apply <의견 파일>(화면에서 고친 목차를 옮김) · lint [파일] [--rules] [--json] · patterns [이름 … | --all | --json](이름을 주면 칸 · 예산 · 예) · icons [영어 낱말] [--limit N]
+  facts check|merge · story · story apply <의견 파일>(화면에서 고친 목차를 옮김) · draft apply <의견 파일>(시안 화면에서 고친 제목 · 부제를 옮김) · lint [파일] [--rules] [--json] · patterns [이름 … | --all | --json](이름을 주면 칸 · 예산 · 예) · icons [영어 낱말] [--limit N]
+  brand <회사 PPTX> [--out 폴더]                    색 · 제목 서체 · 로고 후보 뽑기(원본은 읽기만)
   logo ink <PNG> [--color FFFFFF]                  로고 가공본(잉크색 · 흰색)을 같은 폴더에 새 파일로 — 바탕에 묻히는 로고(DS-37)
 만들기
   render [--force] [--timeout 초] [--no-query]   작업본(04_out/work)에 덮어씀 = build → pdf → shots(PowerPoint가 없으면 preview) → check

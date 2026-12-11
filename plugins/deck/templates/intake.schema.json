@@ -1,5 +1,5 @@
 {
-  "$comment": "착수 질문의 정본 — 작업 화면의 새 덱 입력(deck studio)과 채팅 선택 창(AskUserQuestion)이 모두 이 파일에서 칸 · 선택지 · 기본값을 가져온다. 칸 이름은 brief.md 앞머리 칸과 같다(예외: mode의 dense는 브리프에 mode: read + density: dense로 쓴다). round: 1(먼저 묻는 것) · 2(그다음) · 0(추론해서 채우고 사후 한 줄 고지). section: basic(입력 화면에 항상 보임) · detail(접힘). recommend: 용도 권장 — 읽는 법은 engine/src/intake-rules.js. notes: 고른 값 조합에 띄우는 안내.",
+  "$comment": "착수 질문의 정본 — 작업 화면의 새 덱 입력(deck studio)과 채팅 선택 창(AskUserQuestion)이 모두 이 파일에서 칸 · 선택지 · 기본값을 가져온다. 칸 이름은 brief.md 앞머리 칸과 같다(예외: mode의 dense는 브리프에 mode: read + density: dense로 쓴다). round: 1(먼저 묻는 것) · 2(그다음) · 0(추론해서 채우고 사후 한 줄 고지). section: basic(입력 화면에 항상 보임) · detail(접힘). recommend: 용도 권장 — 읽는 법은 engine/src/intake-rules.js. only_if: 그 조건일 때만 보이는 칸(아니면 기본값). notes: 고른 값 조합에 띄우는 안내.",
   "version": 2,
   "fields": [
     { "key": "title", "label": "제목", "type": "text", "required": true, "round": 0, "section": "basic", "placeholder": "예: 2027 물류 통합 제안" },
@@ -47,6 +47,22 @@
       ]
     },
     {
+      "key": "flow", "label": "확인", "type": "choice", "required": true, "round": 0, "section": "basic", "default": "standard",
+      "only_if": { "length": { "max": 15 } },
+      "options": [
+        { "value": "standard", "label": "목차와 시안", "hint": "목차를 먼저 확인한 뒤 시안을 만듭니다" },
+        { "value": "quick", "label": "시안만 (빠르게)", "hint": "목차를 묻지 않고 시안까지 이어서 만듭니다 — 본문 15장 이하에서만" }
+      ]
+    },
+    {
+      "key": "look", "label": "모습", "type": "choice", "required": true, "round": 2, "section": "basic", "default": "base",
+      "options": [
+        { "value": "base", "label": "기본", "hint": "연회색 바탕에 흰 카드 — 어디에나" },
+        { "value": "paper", "label": "백지형", "hint": "흰 바탕에 가는 선 — 보고 · 제출 · 출력" },
+        { "value": "block", "label": "색면형", "hint": "포인트 컬러 면으로 묶음 — 발표 · 소개" }
+      ]
+    },
+    {
       "key": "brand.accent", "label": "포인트 컬러", "type": "color", "required": false, "round": 2, "section": "basic", "default": "",
       "swatches": [
         { "value": "#2563EB", "label": "blue-600" },
@@ -59,6 +75,7 @@
       ],
       "hint": "브랜드 색이 있으면 hex로 — 채팅에서는 주제에 맞는 후보 3개 + 무채색 + 직접 입력"
     },
+    { "key": "brand.display_font", "label": "제목 서체", "type": "text", "required": false, "round": 0, "section": "detail", "hint": "비우면 Pretendard — 회사 PPTX에서 찾은 서체를 쓸 때만" },
     { "key": "brand.logo", "label": "로고", "type": "file", "required": false, "round": 2, "section": "basic", "accept": [".png", ".jpg", ".jpeg"], "brief": "inbox", "hint": "표지와 맺음 장에 들어갑니다. 배경이 투명한 PNG가 가장 깔끔합니다." },
     { "key": "audience", "label": "청중", "type": "text", "required": false, "round": 2, "section": "detail", "ask_if": "not_inferable", "placeholder": "예: 고객사 물류팀장 · 구매 담당" },
     { "key": "decision", "label": "원하는 결정", "type": "text", "required": false, "round": 2, "section": "detail", "ask_if": "not_inferable", "placeholder": "예: 다음 달 시범 운영 합의" },

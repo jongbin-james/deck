@@ -11,6 +11,8 @@ length: ""               # 본문 장 수 「내외」(대략값, 숫자) — �
 research: ""             # none(받은 자료만) | augment(받은 자료 + 공개 자료로 보강) | full(전면 조사)
 citations: ""            # chapter(뒷장에 모아서 — 번호 + 출처 표, 기본) | footer(장 아래에) | none(표기 안 함 — 화면에만 안 보이고 사실 연결은 그대로 검사)
 effort: ""               # 작업 깊이 — high(높음, 기본) | medium(중간: 조사 · 구성 · 검토를 한 단계 가볍게) | low(낮음: 두 단계 가볍게, 빠른 초안)
+flow: ""                 # 확인 — standard(목차와 시안, 기본) | quick(시안에서 한 번에 — 본문 15장 이하, 사용자가 고른 경우만)
+look: ""                 # 모습 — base(기본: 연회색 바탕 + 흰 카드) | paper(백지형: 흰 바탕 + 가는 선) | block(색면형: 포인트 컬러 면). 비우면 base
 deadline: ""             # YYYY-MM-DD, 없으면 비움
 language: ko
 brand:

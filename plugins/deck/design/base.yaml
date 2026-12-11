@@ -16,7 +16,7 @@ colors:
   line-soft: "E5E5EA"
   chart-context: "C7C7CC"  # 차트 맥락 계열
   chart-context-2: "AEAEB2"
-  accent: "1D1D1F"         # 덱마다 deck.yaml의 accent로 바꾼다. 기본은 무채색 강조
+  accent: "1D1D1E"         # 덱마다 deck.yaml의 accent로 바꾼다. 기본은 무채색 강조 — 잉크와 한 끝 달라야 PowerPoint에서 강조색만 바꿀 수 있다
   on-accent: "FFFFFF"
   dark-bg: "000000"        # 어두운 면(간지·진술 장 선택) — 진짜 검정
   dark-ink: "F5F5F7"
@@ -132,6 +132,13 @@ card:                      # §4.1 카드 · 요점 상자 · 옆 숫자 · 핵�
   value-color: ink         # DS-01 — 주인공이 아닌 값. 주인공은 강조색 면(highlight-fill) 위 on-accent
   quiet-color: ink-2       # quiet: true — 맥락 숫자(교체 전 · 비교 기준 · 참고 값). 크기는 그대로, 색 · 굵기만 낮춘다
   quiet-weight: 500
+skin:                      # 모습(design/looks)마다 바뀌는 것 — 기본 모습은 흰 면과 바탕의 차이로만 묶는다
+  face-line: none          # 흰 면(surface) 둘레 선 { color, width(pt) }
+  page-rule: none          # 맨 위 가로선 { color, width(pt) } — 모든 장
+  info-rule: none          # 표지 · 맺음 장의 아래 정보 줄(날짜 · 연락처) 위 가로선 { color, width(pt) }
+  head-band: none          # 본문 장 머리(라벨 · 제목 · 부제) 뒤 색면 { color, gap · gap-dense · gap-tight(출처 장) — 본문 시작선까지 pt }
+  field: none              # 표지 · 맺음 장 위쪽 색면 { color, to(장 높이 비율) } — 제목은 dark-ink, 정보 줄과 로고는 아래 밝은 자리에
+  dark-frames: []          # 어두운 면(dark-bg)을 기본으로 쓰는 틀 장 패턴 이름
 cite:                      # DS-35 — 출처 위첨자(「2-3」). 어느 글 뒤에 오든 같은 모양: 얇게 · 옅게 · 본문과 띄워서(FB-02 · L-02)
   weight: 300              # 앞 글이 굵어도(이름 · 강조) 위첨자는 늘 이 굵기
   color: ink-3             # 밝은 면(바탕 · 흰 카드 · 옅은 강조 면) 위 위첨자 색
