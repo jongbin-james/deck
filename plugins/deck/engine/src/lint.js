@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import * as yaml from 'js-yaml';
-import { LOOKS, loadTokens, readFrontmatter } from './tokens.js';
+import { LOOKS, SIZES, loadTokens, readFrontmatter } from './tokens.js';
 import { makeGrid } from './grid.js';
 import { commaSplits, loadSpec } from './spec.js';
 import { layoutText, factRefs, plainText } from './text.js';
@@ -12,9 +12,12 @@ import { PATTERNS, slideCharts, slideTables } from './patterns/index.js';
 import { panelSignature, panelsTextOnly } from './patterns/panels.js';
 import { leadLines, NOTE_MAX } from './patterns/common.js';
 import { factsCheck, FACT_TYPES } from './progress.js';
-import { quickMax } from './intake.js';
+import { briefChoices, quickMax } from './intake.js';
 import { checkStepIcons } from './icons.js';
-import { chartFacts } from './charts.js';
+import { chartFacts, matchChartFacts } from './charts.js';
+import { parseStoryline, parseLink, isBody, flowGaps, NOT_BODY, RELATIONS, SPINE_MIN_BODY } from './story.js';
+
+export { parseStoryline };
 
 // ── 규칙 표(정본: `deck lint --rules`) ───────────────────
 export const RULES = [
@@ -43,6 +46,10 @@ export const RULES = [
   { id: 'RS-01', on: 'deck.yaml · storyline · facts', level: 'error', what: 'facts.yaml에 없는 사실 ID를 참조 · 사실에 출처 없음' },
   { id: 'RS-11', on: 'facts', level: 'error', what: '자료 집계(derived) 사실에 calc 또는 locator가 없음' },
   { id: 'RS-02', on: 'deck.yaml', level: 'error', what: '차트 값 ≠ 연결한 사실의 값 — 사실 value가 목록이면 개수 · 순서 · 값이 모두 같아야 하고, 값 하나면 계열 안에 그 값이 있으면 된다. 단위도 사실 그대로(백만 원을 만 원으로 바꾸려면 사실부터)' },
+  { id: 'SL-05', on: 'storyline', level: 'warn', what: '두 본문 장의 제목 + 부제 어절이 60% 넘게 겹침(같은 주장을 두 번 — 합칠 후보)' },
+  { id: 'SL-10', on: 'storyline', level: 'warn', what: `본문 ${SPINE_MIN_BODY}장 이상인데 「## 줄거리」 없음 · 섹션이 2~6개 밖 · 섹션 주장이 비었거나 라벨 · 빈 요약(「현황」 「주요 …」 「세 가지 …로」) · 장의 섹션이 줄거리에 없음 · 쓰는 장이 없는 줄거리 섹션 · 한 섹션이 끊겼다 다시 나옴` },
+  { id: 'SL-11', on: 'storyline', level: 'warn', what: '본문 장에 목표 없음 · 목표가 소개 · 설명 · 보여 줌으로 끝남 · 근거 사실 8개 초과 · 메모 300자 초과(사실 정합 판단은 02_story/decisions.md)' },
+  { id: 'SL-12', on: 'storyline', level: 'warn', what: `본문 장(본문 첫 장 제외)에 잇기 없음 · 잇기 첫 낱말이 관계어(${RELATIONS.join(' · ')})가 아님` },
   { id: 'SL-09', on: 'storyline', level: 'warn', what: '본문 장 수(표지 · 목차 · 간지 · 진술 · 맺음 · 출처 장 제외)가 brief.length(「내외」)와 20% 넘게 다름' },
   { id: 'DS-34', on: 'deck.yaml', level: 'error', what: 'deck.density · deck.look · 제목 서체가 브리프와 다름' },
   { id: 'DS-35', on: 'deck.yaml', level: 'warn', what: '출처 위첨자가 숫자 · 부호 · % 뒤, 숫자 · 한 글자 단위 앞, 낱말 가운데, 숫자 + 단위 뒤 문장 중간에 붙음(「6.7²⁻¹」 「18%⁵⁻²」 「PLT⁵⁻¹는」 「9일⁵⁻⁴ 만에」 — 표 칸 제외)' },
@@ -54,8 +61,6 @@ export const RULES = [
 ];
 
 const SKELETON = { minBody: 8, maxShare: 0.25, maxBand: 0.3 }; // AT-26 기준 — DESIGN.md AT-26과 같다
-export const CITATIONS = ['chapter', 'footer', 'none']; // 출처 표기 — 착수 citations 칸(templates/intake.schema.json)과 같다
-export const DEPTHS = ['high', 'medium', 'low']; // 작업 깊이 — 착수 effort 칸과 같다
 
 // ── 문안 검사 재료 ──────────────────────────────────────
 const EMOJI = /[\p{Extended_Pictographic}✀-➿⭐■-◿☀-⛿]/gu; // 화살표는 AT-18에서 따로 본다
@@ -72,8 +77,6 @@ const FAKE_NUM = /^0\d(?:[.)\s]|$)/;
 const PARTICLE = /(?:으로|에서|에게|까지|부터|보다|처럼|이며|이고|이나|라는|하는|했다|합니다|입니다|습니다|ㅂ니다|은|는|이|가|을|를|의|에|로|와|과|도|만|다)$/;
 const FIELD_SKIP = new Set(['id', 'pattern', 'photo', 'path', 'logo', 'fact', 'facts', 'footnotes', 'notes', 'highlight', 'type', 'align', 'format', 'mode', 'accent', 'width', 'dark', 'labels', 'fonts', 'number', 'icon', 'tone', 'shape', 'src', 'layout', 'fit', 'role', 'direction', 'scale', 'start', 'end', 'at']); // icon = Lucide 이름(문안 아님, DV-13이 따로 본다) · shape = stack 모양(layers · pyramid)
 const POSITION = /^(left|right|top|bottom|center|auto|none)$/;
-const FRAME_KIND = /cover|section|statement|closing|표지|간지|진술|마무리/; // storyline의 틀 장(머리 없는 장)
-const NOT_BODY = /^\s*(cover|section|statement|closing|agenda|sources|표지|간지|진술|마무리|맺음|목차|출처)/; // 분량(brief.length)에 넣지 않는 장 — 「장 유형」 · 「패턴」 첫 낱말
 
 const stem = (w) => w.replace(/[.,!?'"“”‘’()[\]{}:;]/g, '').replace(PARTICLE, '');
 function overlap(title, lead) {
@@ -259,13 +262,9 @@ function lintSpec(file, add) {
     for (const ser of cf) if (ser.fact) refs.add(ser.fact);
     for (const t of slideTables(s)) for (const f of t.table.facts || []) refs.add(f);
     for (const r of refs) if (!facts.has(String(r))) add('error', 'RS-01', s.id, `facts.yaml에 없는 사실 ${r}`);
-    for (const ser of cf) {
-      const f = ser.fact && facts.get(String(ser.fact));
-      if (!f || !ser.values.length) continue;
-      if (Array.isArray(f.value) && JSON.stringify(f.value.map(Number)) !== JSON.stringify(ser.values.map(Number))) {
-        add('error', 'RS-02', at(`chart.${ser.name}`), `차트 값 [${ser.values}] ≠ ${ser.fact} 값 [${f.value}]`);
-      } else if (typeof f.value === 'number' && !ser.values.map(Number).includes(f.value)) {
-        add('error', 'RS-02', at(`chart.${ser.name}`), `차트 값 [${ser.values}]에 ${ser.fact} 값 ${f.value}가 없음`);
+    for (const c of slideCharts(s)) {
+      for (const p of matchChartFacts(c.chart, { lookup: (id) => facts.get(String(id)) }).problems) {
+        if (p.kind === 'mismatch') add('error', 'RS-02', at(`chart.${p.name}`), `차트 ${p.msg}`);
       }
     }
     if (pat.chrome && !pat.auto && !['team', 'agenda'].includes(s.pattern) && !refs.size) {
@@ -405,25 +404,6 @@ export function reasonlessHighlights(s) {
   return out;
 }
 
-/** storyline.md: ### sNN 블록의 「- 제목:」「- 부제:」「- 근거:」 */
-export function parseStoryline(text) {
-  const slides = [];
-  let cur = null;
-  for (const line of String(text).split('\n')) {
-    const h = line.match(/^###\s+(s\d{2,3}[a-z]?)\b(.*)$/);
-    if (h) {
-      cur = { id: h[1], head: h[2].trim(), fields: {} };
-      slides.push(cur);
-      continue;
-    }
-    if (/^##\s/.test(line)) cur = null;
-    if (!cur) continue;
-    const f = line.match(/^\s*-\s*(제목|부제|근거|섹션|패턴|장 유형|메모)\s*:\s*(.*)$/);
-    if (f) cur.fields[f[1]] = f[2].trim();
-  }
-  return slides;
-}
-
 /** 덱의 제목 체계 — deck.yaml의 deck.titles(없으면 phrase) */
 function titlesOf(deck) {
   try {
@@ -438,7 +418,8 @@ function lintStory(file, add) {
   const facts = factMap(deck);
   const brief = deck ? briefOf(deck) : null;
   const titles = deck ? titlesOf(deck) : 'phrase';
-  const slides = parseStoryline(fs.readFileSync(file, 'utf8'));
+  const text = fs.readFileSync(file, 'utf8');
+  const slides = parseStoryline(text);
   let tokens = null;
   let grid = null;
   try {
@@ -448,8 +429,7 @@ function lintStory(file, add) {
   for (const s of slides) {
     const t = s.fields['제목'];
     const lead = s.fields['부제'];
-    const kind = `${s.fields['패턴'] || ''} ${s.fields['장 유형'] || ''}`;
-    const body = !FRAME_KIND.test(kind) && !NOT_BODY.test(s.fields['장 유형'] || '') && !NOT_BODY.test(s.fields['패턴'] || '');
+    const body = isBody(s);
     let titleLines = 1;
     if (t) {
       copyRules(t, `${s.id}.제목`, add, { isTitle: true });
@@ -481,6 +461,76 @@ function lintStory(file, add) {
   const want = Number(brief?.length);
   const body = slides.filter((s) => !NOT_BODY.test(s.fields['장 유형'] || '') && !NOT_BODY.test(s.fields['패턴'] || ''));
   if (want && body.length && Math.abs(body.length - want) / want > 0.2) add('warn', 'SL-09', 'storyline', `본문 ${body.length}장(틀 · 출처 장 ${slides.length - body.length}장 제외) — 브리프 분량 약 ${want}장 내외와 20% 넘게 다릅니다`);
+  lintFlow(text, add);
+}
+
+// ── 흐름(SL-05 · SL-10~12, 형식: deck-storyline references/format.md) — 모두 주의.
+// 목표 · 잇기를 하나도 쓰지 않은 옛 형식은 장마다가 아니라 한 줄로 알린다(저장할 때마다 수십 줄이 쌓이지 않게)
+const EMPTY_CLAIM = /(?:현황|개요|검토|소개|요약|주요\s*\S+|(?:\d+|두|세|네|다섯|여섯)\s*가지)(?:입니다|합니다)?\.?$|(?:\d+|두|세|네|다섯|여섯)\s*가지\s*\S*(?:으로|로)\s/;
+const SOFT_GOAL = /(?:소개|설명|정리|나열|요약)(?:한다|함|하다|합니다)?\.?$|보여\s?(?:준다|줌|주다|줍니다)\.?$|알(?:린다|림|리다|립니다)\.?$/;
+const GOAL_FACTS_MAX = 8;
+const MEMO_MAX = 300;
+const SAME_CLAIM = 0.6; // 두 장의 제목 + 부제 어절 겹침(자카드)
+const claimWords = (s) => new Set(plainText(s).split(/\s+/).map(stem).filter((w) => w.length > 0));
+
+function lintFlow(text, add) {
+  const { slides, body, spine, noGoal, noLink } = flowGaps(text);
+  if (!body.length) return;
+  // SL-10 줄거리 · 섹션
+  if (!spine) {
+    if (body.length >= SPINE_MIN_BODY) add('warn', 'SL-10', 'storyline', `본문 ${body.length}장인데 「## 줄거리」가 없습니다 — 청중이 물을 질문과 섹션마다 주장 문장을 먼저 씁니다`);
+  } else {
+    const n = spine.sections.length;
+    if (n < 2 || n > 6) add('warn', 'SL-10', '줄거리', `섹션 ${n}개 — 2~6개로 묶습니다`);
+    for (const sec of spine.sections) {
+      const where = `줄거리.${sec.name}`;
+      if (!sec.claim) add('warn', 'SL-10', where, '섹션 주장이 비었습니다 — 이 섹션의 장들이 함께 증명하는 결론 한 문장');
+      else if (sec.claim === sec.name || plainText(sec.claim).replace(/\s/g, '').length < 8) add('warn', 'SL-10', where, `「${sec.claim}」은 라벨입니다 — 결론 문장으로`);
+      else if (EMPTY_CLAIM.test(plainText(sec.claim))) add('warn', 'SL-10', where, `「${sec.claim}」은 빈 요약입니다 — 아래 장들의 공통점을 씁니다`);
+    }
+    const names = new Set(spine.sections.map((x) => x.name));
+    const used = new Set(slides.map((s) => s.fields['섹션']).filter(Boolean));
+    for (const u of used) if (!names.has(u)) add('warn', 'SL-10', 'storyline', `장의 섹션 「${u}」이 줄거리에 없습니다 — 섹션 이름을 같은 글자로`);
+    for (const nm of names) if (!used.has(nm)) add('warn', 'SL-10', `줄거리.${nm}`, '이 섹션을 쓰는 장이 없습니다');
+  }
+  const seen = new Set();
+  let cur = null;
+  for (const s of slides) {
+    const se = s.fields['섹션'];
+    if (!se || se === cur) continue;
+    if (seen.has(se)) add('warn', 'SL-10', `${s.id}.섹션`, `섹션 「${se}」이 끊겼다 다시 나옵니다 — 한 섹션의 장은 이어 둡니다`);
+    seen.add(se);
+    cur = se;
+  }
+  // SL-11 목표 · SL-12 잇기
+  const allNoGoal = noGoal.length === body.length;
+  const allNoLink = body.length > 1 && noLink.length === body.length - 1;
+  if (allNoGoal) add('warn', 'SL-11', 'storyline', `본문 ${body.length}장 모두 「- 목표:」가 없습니다 — 장마다 청중이 믿거나 정하게 될 것을 씁니다`);
+  if (allNoLink) add('warn', 'SL-12', 'storyline', `본문 장에 「- 잇기:」가 없습니다 — 앞 장과의 관계어(${RELATIONS.join(' · ')})와 앞 장이 남긴 질문`);
+  body.forEach((s, i) => {
+    const goal = s.fields['목표'];
+    if (!goal && !allNoGoal) add('warn', 'SL-11', `${s.id}.목표`, '목표가 없습니다 — 이 장을 보고 청중이 믿거나 정하게 될 것');
+    if (goal && SOFT_GOAL.test(goal.trim())) add('warn', 'SL-11', `${s.id}.목표`, '소개 · 설명은 목표가 아닙니다 — 청중에게 남길 생각으로(「~라고 믿게 한다」)');
+    const ev = new Set((s.fields['근거'] || '').match(/F-\d+[a-z]?/g) || []);
+    if (ev.size > GOAL_FACTS_MAX) add('warn', 'SL-11', `${s.id}.근거`, `근거 사실 ${ev.size}개 — 목표를 증명하는 것만 남기고 나머지는 「## 뺀 사실」로`);
+    if (i === 0) return;
+    const link = parseLink(s.fields['잇기']);
+    if (!link && !allNoLink) add('warn', 'SL-12', `${s.id}.잇기`, '잇기가 없습니다 — 앞 장과의 관계어 하나와 앞 장이 남긴 질문');
+    if (link && !link.known) add('warn', 'SL-12', `${s.id}.잇기`, `「${link.word}」 — 관계어는 ${RELATIONS.join(' · ')} 가운데 하나(맞는 말이 없으면 빠진 장이나 잘못된 순서)`);
+  });
+  for (const s of slides) {
+    const memo = s.fields['메모'] || '';
+    if (memo.length > MEMO_MAX) add('warn', 'SL-11', `${s.id}.메모`, `메모가 ${memo.length}자 — 구성에 필요한 것만 3줄 안팎, 사실 정합 판단은 02_story/decisions.md로`);
+  }
+  // SL-05 같은 주장 두 번
+  const bag = body.map((s) => ({ id: s.id, w: claimWords(`${s.fields['제목'] || ''} ${s.fields['부제'] || ''}`) })).filter((x) => x.w.size >= 4);
+  for (let a = 0; a < bag.length; a++) {
+    for (let b = a + 1; b < bag.length; b++) {
+      const inter = [...bag[a].w].filter((w) => bag[b].w.has(w)).length;
+      const j = inter / (bag[a].w.size + bag[b].w.size - inter);
+      if (j > SAME_CLAIM) add('warn', 'SL-05', `${bag[b].id}.제목`, `${bag[a].id}와 제목 + 부제 어절이 ${Math.round(j * 100)}% 겹칩니다 — 같은 주장이면 합칩니다`);
+    }
+  }
 }
 
 function lintBrief(file, add) {
@@ -491,20 +541,20 @@ function lintBrief(file, add) {
     add('error', 'BRIEF', 'brief.md', `앞머리를 읽을 수 없습니다: ${e.message}`);
     return;
   }
-  if (b.mode && !['present', 'read'].includes(b.mode)) add('error', 'BRIEF', 'brief.mode', 'present 또는 read');
+  if (b.mode && !briefChoices('mode').includes(b.mode)) add('error', 'BRIEF', 'brief.mode', 'present 또는 read');
   if (b.density && !['standard', 'dense'].includes(b.density)) add('error', 'BRIEF', 'brief.density', 'standard 또는 dense');
   if (b.look && !LOOKS.includes(b.look)) add('error', 'BRIEF', 'brief.look', LOOKS.join(' · '));
-  if (b.flow && !['standard', 'quick'].includes(b.flow)) add('error', 'BRIEF', 'brief.flow', 'standard 또는 quick');
+  if (b.flow && !briefChoices('flow').includes(b.flow)) add('error', 'BRIEF', 'brief.flow', 'standard 또는 quick');
   if (b.flow === 'quick' && !(Number(b.length) <= quickMax())) add('error', 'BRIEF', 'brief.flow', `빠른 모드(목차 확인 건너뛰기)는 본문 ${quickMax()}장 이하에서만 씁니다`);
   if (b.density === 'dense' && b.mode === 'present') add('error', 'BRIEF', 'brief.density', '조밀 모드는 read에서만(DESIGN.md §4.2)');
   const acc = b.brand?.accent;
   if (acc && !/^#?[0-9A-Fa-f]{6}$/.test(String(acc))) add('error', 'BRIEF', 'brief.brand.accent', `6자리 hex여야 합니다: ${acc}`);
   if (b.confidential_terms != null && !Array.isArray(b.confidential_terms)) add('error', 'BRIEF', 'brief.confidential_terms', '목록([])으로 씁니다');
   if (b.length && !/^\d+$/.test(String(b.length))) add('error', 'BRIEF', 'brief.length', '본문 장 수를 숫자로 씁니다');
-  if (b.size && !['16x9', '4x3', 'a4'].includes(String(b.size))) add('error', 'BRIEF', 'brief.size', '16x9 · 4x3 · a4 가운데 하나');
-  if (b.research && !['none', 'augment', 'full'].includes(String(b.research))) add('error', 'BRIEF', 'brief.research', 'none(받은 자료만) · augment(보강) · full(전면 조사) 가운데 하나');
-  if (b.citations && !CITATIONS.includes(String(b.citations))) add('error', 'BRIEF', 'brief.citations', 'chapter(뒷장에 모아서) · footer(장 아래에) · none(표기 안 함) 가운데 하나');
-  if (b.effort && !DEPTHS.includes(String(b.effort))) add('error', 'BRIEF', 'brief.effort', 'high(높음) · medium(중간) · low(낮음) 가운데 하나 — 작업 깊이');
+  if (b.size && !SIZES.includes(String(b.size))) add('error', 'BRIEF', 'brief.size', '16x9 · 4x3 · a4 가운데 하나');
+  if (b.research && !briefChoices('research').includes(String(b.research))) add('error', 'BRIEF', 'brief.research', 'none(받은 자료만) · augment(보강) · full(전면 조사) 가운데 하나');
+  if (b.citations && !briefChoices('citations').includes(String(b.citations))) add('error', 'BRIEF', 'brief.citations', 'chapter(뒷장에 모아서) · footer(장 아래에) · none(표기 안 함) 가운데 하나');
+  if (b.effort && !briefChoices('effort').includes(String(b.effort))) add('error', 'BRIEF', 'brief.effort', 'high(높음) · medium(중간) · low(낮음) 가운데 하나 — 작업 깊이');
   const logo = b.brand?.logo;
   if (logo) {
     if (!/\.(png|jpe?g)$/i.test(String(logo))) add('error', 'BRIEF', 'brief.brand.logo', `PNG · JPG 파일이어야 합니다: ${logo}`);

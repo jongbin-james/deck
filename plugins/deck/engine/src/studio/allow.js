@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-const SUB = new Set(['init', 'use', 'progress', 'done', 'reopen', 'wait', 'received', 'note', 'lint', 'facts', 'story', 'draft', 'brand', 'patterns', 'icons', 'logo', 'build', 'pdf', 'shots', 'preview', 'layout', 'check', 'render', 'snapshot', 'finalize', 'feedback', 'lessons', 'exemplar', 'effort', 'doctor', 'studio', 'help']);
+const SUB = new Set(['init', 'use', 'progress', 'done', 'reopen', 'wait', 'received', 'note', 'lint', 'facts', 'story', 'draft', 'brand', 'patterns', 'icons', 'logo', 'build', 'pdf', 'shots', 'preview', 'layout', 'check', 'render', 'snapshot', 'finalize', 'feedback', 'lessons', 'prune', 'doctor', 'studio', 'help']);
 const PROTECTED = /(^|[/\\])(progress\.json|feedback\.jsonl|feedback\.md|auto-report\.json|chat\.jsonl)$|[/\\](04_out|00_inbox|05_qa[/\\]review)([/\\]|$)/;
 
 /**
@@ -72,6 +72,7 @@ export function isDeckCommand(cmd, { root, decksDir, deck, cwd }) {
   const w = shellWords(cmd);
   const [sub, ...args] = (w?.length && engineArgs(w, root, cwd)) || [];
   if (!SUB.has(sub)) return '';
+  if (sub === 'prune' && args.includes('--yes')) return ''; // 판 그림을 실제로 지우는 것은 화면의 허용 카드로(미리 보기만 자동)
   // 사유 · 메모처럼 글이 들어가는 인자는 경로로 보지 않는다
   const TEXT = new Set(['--confirm', '--reason', '--note', '--once', '--why', '--title', '--overview']);
   const ok = args.every((a, i) => {

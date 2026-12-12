@@ -1,8 +1,7 @@
 // 팀 장 · 출처 장(자동).
-import { text } from './common.js';
+import { text, headBottom } from './common.js';
 import { fullCite, sourceRow } from '../facts.js';
 import { tableArgs } from '../tables.js';
-import { layoutText } from '../text.js';
 import { imageEl } from '../images.js';
 
 export const team = {
@@ -116,17 +115,23 @@ const SOURCE_COLUMNS = [
   { label: '구분', width: 0.9 }, { label: '기준 기간', width: 1.1 }, { label: '산출', width: 2.4 },
 ];
 
-/** 출처 장의 본문 시작선: 머리(제목) 아래 + table.sources.top-gap. 본문 장 시작선보다 아래로는 내려가지 않는다 */
+/** 출처 표의 칸과 행 — 모든 행에서 빈 열(위치 · 기준 기간 · 산출)은 뺀다. 장을 나눠도 열이 같게 전체 행 기준(backlog #87) */
+function sourceTable(ctx) {
+  const all = ctx.cites.rows().map((e) => sourceRow(ctx.store, e));
+  const keep = SOURCE_COLUMNS.map((_, ci) => ci < 2 || all.some((r) => String(r[ci] ?? '').trim()));
+  return { columns: SOURCE_COLUMNS.filter((_, ci) => keep[ci]), rows: all.map((r) => r.filter((_, ci) => keep[ci])) };
+}
+
+/** 출처 장의 본문 시작선: 머리(라벨 · 제목 · 부제) 아래 + table.sources.top-gap — 본문 장과 같은 머리 계산(headBottom, backlog #94).
+ * 본문 장 시작선보다 아래로는 내려가지 않는다 */
 export function sourcesTop(ctx, s) {
   const { grid, tokens } = ctx;
-  const ts = tokens.style('title');
-  const lines = layoutText(tokens, { role: 'title', paras: [s.title || '출처'], w: grid.titleW, balance: true, maxLines: 2 }).lines;
-  return Math.min(grid.contentTop, grid.titleY + lines * ts.lineSpacing + (tokens.fm.table.sources?.['top-gap'] ?? grid.leadGap));
+  return Math.min(grid.contentTop, headBottom(ctx, { ...s, title: s.title || '출처' }) + (tokens.fm.table.sources?.['top-gap'] ?? grid.leadGap));
 }
 
 /** 챕터 번호 출처 표 — 파일 이름은 적지 않는다(자료명 · 위치만). 셀은 table.sources 토큰(촘촘하게, 행 한도 없음) */
 function chapterTable(ctx, s, a) {
-  const rows = ctx.cites.rows().map((e) => sourceRow(ctx.store, e));
+  const { columns, rows } = sourceTable(ctx);
   if (!rows.length) {
     ctx.issue('warn', `${s.id}.table`, '인용한 출처가 없습니다', 'DV-09');
     return [];
@@ -134,7 +139,7 @@ function chapterTable(ctx, s, a) {
   const [from, to] = s.range || [1, rows.length];
   if (s.range && from > rows.length) ctx.issue('warn', `${s.id}.table`, `range 시작 ${from} > 출처 ${rows.length}행`, 'DV-09');
   const part = rows.slice(from - 1, to);
-  const args = tableArgs(ctx.tokens, { columns: SOURCE_COLUMNS, rows: part }, { x: a.x, y: a.y, w: a.w }, `${s.id}.table`, ctx.tokens.fm.table.sources || {});
+  const args = tableArgs(ctx.tokens, { columns, rows: part }, { x: a.x, y: a.y, w: a.w }, `${s.id}.table`, ctx.tokens.fm.table.sources || {});
   for (const m of args.issues) ctx.issue(m.includes('AT-22') ? 'error' : 'warn', `${s.id}.table`, m, m.includes('AT-22') ? 'AT-22' : 'DV-24');
   if (a.y + args.height > a.bottom + 0.5) ctx.issue('error', `${s.id}.table`, `출처 표 높이 ${args.height.toFixed(0)}pt가 본문 영역을 넘습니다(남은 ${(a.bottom - a.y).toFixed(0)}pt) — range를 지우면 엔진이 장을 나눕니다`, 'DV-24');
   return [{ kind: 'table', id: `${s.id}.table`, x: a.x, y: a.y, w: a.w, h: args.height, args }];
@@ -146,9 +151,9 @@ function chapterTable(ctx, s, a) {
  */
 export function sourcePages(ctx, s) {
   const { grid, tokens } = ctx;
-  const rows = ctx.cites.rows().map((e) => sourceRow(ctx.store, e));
+  const { columns, rows } = sourceTable(ctx);
   if (!rows.length) return [[1, 0]];
-  const args = tableArgs(tokens, { columns: SOURCE_COLUMNS, rows }, { x: grid.contentX, y: 0, w: grid.contentW }, `${s.id}.table`, tokens.fm.table.sources || {});
+  const args = tableArgs(tokens, { columns, rows }, { x: grid.contentX, y: 0, w: grid.contentW }, `${s.id}.table`, tokens.fm.table.sources || {});
   const cap = grid.contentBottom - sourcesTop(ctx, s);
   const [head, ...rh] = args.rowHeights;
   const pages = [];

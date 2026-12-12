@@ -1,12 +1,12 @@
 // 칸 배치(panels) — DESIGN.md §4.2 「조밀 읽기형」. 본문을 칸 2–6개(2행 이하)로 나누고, 칸마다 제목(선택) + 구성 요소 하나.
-// 구성 요소: table · chart · list · text · cards(작은 카드) · flow · image · kpi · hierarchy · logos · gantt
-// 표 · 차트 · 위계는 원래 패턴 빌더를 칸 영역에 그대로 부른다(요소 id = `${장}.p${칸}.chart` — 차트 파트 이름이 겹치지 않게).
+// 구성 요소: table · chart · list · text · cards(작은 카드) · flow · cycle · image · kpi · hierarchy · logos · gantt
+// 표 · 차트 · 위계 · 순환은 원래 패턴 빌더를 칸 영역에 그대로 부른다(요소 id = `${장}.p${칸}.chart` — 차트 파트 이름이 겹치지 않게).
 // 간격 · 색 · 한도는 디자인 값(design/base.yaml)의 panel · card · diagram · table · chart에서만 온다.
 import { text, icon } from './common.js';
 import { layoutText, lineWidth } from '../text.js';
 import { valueTokens, valueWidth, valueUnit, labelParas } from './value.js';
 import { chart as chartPattern, table as tablePattern } from './data.js';
-import { flow as flowPattern, stepIcons, maxNodes } from './diagrams.js';
+import { flow as flowPattern, cycle as cyclePattern, stepIcons, maxNodes } from './diagrams.js';
 import { hierarchy as hierarchyPattern } from './structures.js';
 import { imageEl } from '../images.js';
 import { drawGantt, GANTT_SCHEMA } from './gantt.js';
@@ -17,7 +17,10 @@ const strong = (ctx) => ctx.tokens.fm.weights.strong;
 const pick = (ctx, v) => (v && typeof v === 'object' ? v[ctx.tokens.mode] : v);
 const P = (ctx) => ctx.tokens.fm.panel;
 
-export const PANEL_KINDS = ['table', 'chart', 'list', 'text', 'cards', 'flow', 'image', 'kpi', 'hierarchy', 'logos', 'gantt'];
+/** 칸을 채우는 구성 요소 — 칸이 높아지면 같이 커진다(2단계 배치가 남는 높이를 이 줄에 준다) */
+const GROWS = ['chart', 'image', 'logos'];
+
+export const PANEL_KINDS = ['table', 'chart', 'list', 'text', 'cards', 'flow', 'cycle', 'image', 'kpi', 'hierarchy', 'logos', 'gantt'];
 
 /** 칸의 구성 요소 이름들(정상이면 하나) */
 export const kindsOf = (cell) => PANEL_KINDS.filter((k) => cell && cell[k] != null);
@@ -117,6 +120,9 @@ C.chart = (ctx, sid, c, A) => chartPattern.build(ctx, { id: sid, chart: c }, A);
 
 C.hierarchy = (ctx, sid, h, A) => hierarchyPattern.build(ctx, { id: sid, hierarchy: h }, A);
 
+// 순환: 칸 크기에 맞춰 반지름 · 라벨 폭을 줄인다(diagrams.js cycle — 옆 칸에 표 · 카드 · 숫자를 둘 수 있게, backlog #42)
+C.cycle = (ctx, sid, c, A) => cyclePattern.build(ctx, { id: sid, cycle: c }, A);
+
 C.text = (ctx, sid, t, A) => {
   const paras = Array.isArray(t) ? t : [t];
   return [text(ctx, `${sid}.text`, 'body', { x: A.x, y: A.y, w: A.w, h: A.h }, paras, { paraGap: ctx.tokens.card().listGap })];
@@ -174,9 +180,10 @@ C.cards = (ctx, sid, K, A) => {
   for (const it of items) if (it.value != null && valueWidth(ctx, it, vrole) > inner + 0.5) ctx.issue('error', `${sid}.cards`, `숫자 「${it.value}${it.unit || ''}」가 카드 안쪽 폭 ${inner.toFixed(0)}pt를 넘습니다 — 짧게 쓰거나 카드를 세로로 쌓습니다(columns: 1)`, 'DS-12');
   const parasOf = (it, hero) => labelParas(ctx, it, { hero, descRole: 'caption' });
   const vs = tokens.style(vrole);
-  const nat = Math.max(...items.map((it) => 2 * CT.pad + (ic ? ic.size + ic.gap : 0) + (it.value != null ? vs.lineSpacing + CT.stack : 0) + layoutText(tokens, { role: 'body', paras: parasOf(it, false), w: inner }).height));
-  // 글 높이의 stretch-max배까지(DS-46). A.rowH = 다른 카드 칸에 맞춘 높이(evenHeights)
-  const rowH = Math.max(nat, Math.min((A.h - g * (rows - 1)) / rows, A.rowH ?? nat * CT.stretchMax));
+  const nats = items.map((it) => 2 * CT.pad + (ic ? ic.size + ic.gap : 0) + (it.value != null ? vs.lineSpacing + CT.stack : 0) + layoutText(tokens, { role: 'body', paras: parasOf(it, false), w: inner }).height);
+  const nat = Math.max(...nats);
+  // 글 높이의 stretch-max배까지 · 가장 짧은 카드 아래가 stretch-blank 넘게 비지 않게(DS-46, backlog #76). A.rowH = 다른 카드 칸에 맞춘 높이(evenHeights)
+  const rowH = Math.max(nat, Math.min((A.h - g * (rows - 1)) / rows, A.rowH ?? Math.min(nat * CT.stretchMax, (Math.min(...nats) - CT.pad) / (1 - CT.stretchBlank))));
   const els = [];
   items.forEach((it, i) => {
     const hero = K.highlight === i;
@@ -239,7 +246,7 @@ C.flow = (ctx, sid, f, A) => {
   const base = tokens.fm.spacing.base;
   const rowW = (A.w - PP['flow-gap'] * (n - 1)) / n;
   const parasOf = (st, hi) => {
-    const p = [{ text: st.label, role: 'body', weight: strong(ctx), color: hi ? 'on-accent' : 'ink' }];
+    const p = [{ text: st.label, role: 'body', weight: tokens.fm.card['label-weight'], color: hi ? 'on-accent' : 'ink' }]; // 카드 이름과 같은 굵기(backlog #74)
     if (st.desc) p.push({ text: st.desc, role: 'caption', gapBefore: 2, color: hi ? 'on-accent' : 'ink-2' });
     return p;
   };
@@ -284,8 +291,44 @@ C.flow = (ctx, sid, f, A) => {
 /** 그림: fit cover(기본 — 칸을 채우고 잘라 냄) | contain(다 보이게, 칸 왼쪽 위 — 칸 제목 · 캡션과 같은 왼쪽 선, 엔진 목록 #51) */
 C.image = (ctx, sid, im, A) => {
   const el = imageEl(ctx, `${sid}.image`, ctx.resolve(im.src), A, { fit: im.fit || 'cover', align: im.align || 'left', valign: 'top', crop: im.crop || 'center' });
-  return el ? [el] : [];
+  return el ? [el, ...imageMarks(ctx, sid, el, im.marks)] : [];
 };
+
+/**
+ * 사진 위 표지(backlog #71): 원본 그림 비율 좌표(0–1)의 자리에 강조색 테두리 + 번호 점 — 옆 목록 번호와 사진 속 자리를 잇는다.
+ * cover로 잘린 만큼 좌표를 옮기고, 표지가 잘려 나간 자리에 절반 넘게 걸리면 주의. 강조 예산에는 세지 않는다(dv — DS-01 「세지 않는 것」)
+ */
+function imageMarks(ctx, sid, el, marks) {
+  if (!marks?.length) return [];
+  const M = ctx.tokens.fm.image?.mark;
+  if (!M) throw new Error('디자인 값(design/base.yaml)에 image.mark 칸이 없습니다');
+  const c = el.crop || { l: 0, t: 0, r: 0, b: 0 };
+  const sx = el.w / (1 - c.l - c.r);
+  const sy = el.h / (1 - c.t - c.b);
+  const out = [];
+  const cut = [];
+  marks.forEach((m, i) => {
+    const x0 = el.x + (m.x - c.l) * sx;
+    const y0 = el.y + (m.y - c.t) * sy;
+    const x1 = x0 + m.w * sx;
+    const y1 = y0 + m.h * sy;
+    const box = { x: Math.max(x0, el.x), y: Math.max(y0, el.y), r: Math.min(x1, el.x + el.w), b: Math.min(y1, el.y + el.h) };
+    const seen = Math.max(0, box.r - box.x) * Math.max(0, box.b - box.y);
+    if (seen < (x1 - x0) * (y1 - y0) * 0.5) cut.push(m.n ?? i + 1);
+    if (seen <= 0) return;
+    const id = `${sid}.mark${i + 1}`;
+    out.push({ kind: 'rect', id, x: box.x, y: box.y, w: box.r - box.x, h: box.b - box.y, line: { color: M.line, width: M.width }, radius: ctx.tokens.fm.radius.node, dv: true });
+    if (m.n == null) return;
+    const d = M.dot;
+    const dot = { x: Math.min(Math.max(el.x, box.x - d / 2), el.x + el.w - d), y: Math.min(Math.max(el.y, box.y - d / 2), el.y + el.h - d), w: d, h: d };
+    out.push({ kind: 'ellipse', id: `${id}.dot`, ...dot, fill: M.line, dv: true });
+    const t = text(ctx, `${id}.n`, 'caption', dot, [String(m.n)], { align: 'center', valign: 'middle', maxLines: 1, color: 'on-accent', weight: strong(ctx) });
+    t.dv = true;
+    out.push(t);
+  });
+  if (cut.length) ctx.issue('warn', `${sid}.image`, `사진 표지 ${cut.join(' · ')}이(가) 잘려 나간 자리에 절반 넘게 걸립니다 — 좌표(원본 비율 0–1)를 고치거나 fit: contain · crop을 바꿉니다`, 'DS-50');
+  return out;
+}
 
 /** 로고 칸: 같은 크기 칸에 로고를 비율대로(contain). src가 없으면 이름 글자 */
 C.logos = (ctx, sid, L, A) => {
@@ -395,6 +438,16 @@ function evenHeights(ctx, placed, sameBand) {
     const n = (c) => nodes(c).length;
     even(g, (c) => Math.max(...nodes(c).map((el) => el.h)), (c) => (isRow(c) ? c.A.h : (c.A.h - P(ctx)['flow-gap-v'] * (n(c) - 1)) / n(c)), 'nodeH');
   }
+  // 같은 줄에 나란한 카드 한 줄과 가로 흐름: 둘 다 흰 면 + 이름 + 설명이라 높이를 맞춘다(DS-33 · DS-47, backlog #74)
+  for (const c of placed.filter((o) => o.kind === 'flow' && nodes(o).length > 1 && isRow(o))) {
+    const peers = placed.filter((o) => o.kind === 'cards' && faces(o).length && lines(o) === 1 && sameBand(o.i, c.i));
+    if (!peers.length) continue;
+    const nodeH = () => Math.max(...nodes(c).map((el) => el.h));
+    const top = Math.max(nodeH(), ...peers.map((o) => faces(o)[0].h));
+    if (top > Math.min(c.A.h, ...peers.map((o) => o.A.h)) + 0.5) continue;
+    if (top - nodeH() > 0.5) again(c, { nodeH: top });
+    for (const o of peers) if (top - faces(o)[0].h > 0.5) again(o, { rowH: top });
+  }
   // 표
   const tbl = (c) => c.part.find((el) => el.kind === 'table');
   const tables = placed.filter((c) => c.kind === 'table' && tbl(c));
@@ -433,14 +486,14 @@ const listItem = {
 export const panels = {
   name: 'panels',
   chrome: true,
-  summary: '칸 배치: 본문을 칸 2–6개(2행 이하)로 나눈다. 칸마다 제목 + 구성 요소 하나(table · chart · list · text · cards · flow · image · kpi · hierarchy · logos · gantt). 조밀 읽기형의 기본 틀',
+  summary: '칸 배치: 본문을 칸 2–6개(2행 이하)로 나눈다. 칸마다 제목 + 구성 요소 하나(table · chart · list · text · cards · flow · cycle · image · kpi · hierarchy · logos · gantt). 조밀 읽기형의 기본 틀',
   budget: [
     'cells: 2–4개(조밀 6) · 2행 이하 · 칸 폭 150pt 이상(한 줄 기둥 5칸까지)',
     'layout: 「3」 한 줄 3칸 · 「2+3」 위 2 아래 3 · 「L」 첫 칸이 왼쪽 두 줄 높이 · 「R」 마지막 칸이 오른쪽 두 줄 높이. 기본 2→「2」 3→「3」 4→「2+2」 5→「5」 6→「3+3」',
     'cell.span: 같은 줄 안 폭 비율(기본 1, 예: [2, 1]) · heights: [위, 아래] 높이 비율 · split: [왼, 오] L·R 폭 비율',
     'cell.title: 1–2줄(body 600, 아래 선) · icon: 쓰면 모든 칸에(DV-13) · caption: 내용 바로 아래 한두 줄 설명(caption — 같은 줄끼리 시작선이 맞음)',
     'highlight: true — 강조 칸 하나(옅은 강조 면 + 강조색 선)',
-    '구성 요소는 칸마다 하나: table · chart(장당 차트 3개 이하, 조밀) · list(items: 글 | {label, desc} | {date, text}) · text(1–3문단) · cards(작은 카드 1–4, 값마다 quiet 가능) · flow(steps, direction: row|column) · image(src, fit: cover|contain) · kpi(value · unit · label · desc · quiet) · hierarchy · logos(items: {src | name}) · gantt',
+    '구성 요소는 칸마다 하나: table · chart(장당 차트 3개 이하, 조밀) · list(items: 글 | {label, desc} | {date, text}) · text(1–3문단) · cards(작은 카드 1–4, 값마다 quiet 가능) · flow(steps, direction: row|column) · cycle(steps 3–6) · image(src, fit: cover|contain, marks: [{x, y, w, h, n}] 원본 비율 표지) · kpi(value · unit · label · desc · quiet) · hierarchy · logos(items: {src | name}) · gantt',
     '칸 안 표 열 수 ≤ 칸 폭 ÷ 64pt · 숫자는 [^F-xx] 또는 chart.series[].fact · table.facts로 출처',
   ],
   schema: {
@@ -460,6 +513,7 @@ export const panels = {
               table: tablePattern.schema.properties.table,
               chart: chartPattern.schema.properties.chart,
               hierarchy: hierarchyPattern.schema.properties.hierarchy,
+              cycle: cyclePattern.schema.properties.cycle,
               text: { anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 3 }] },
               list: {
                 type: 'object', required: ['items'], additionalProperties: false,
@@ -482,7 +536,16 @@ export const panels = {
               },
               image: {
                 type: 'object', required: ['src'], additionalProperties: false,
-                properties: { src: { type: 'string' }, fit: { enum: ['cover', 'contain'] }, align: { enum: ['left', 'center', 'right'] }, crop: { enum: ['top', 'center', 'bottom', 'left', 'right'] } },
+                properties: {
+                  src: { type: 'string' }, fit: { enum: ['cover', 'contain'] }, align: { enum: ['left', 'center', 'right'] }, crop: { enum: ['top', 'center', 'bottom', 'left', 'right'] },
+                  marks: {
+                    type: 'array', minItems: 1, maxItems: 6,
+                    items: {
+                      type: 'object', required: ['x', 'y', 'w', 'h'], additionalProperties: false,
+                      properties: { x: { type: 'number', minimum: 0, maximum: 1 }, y: { type: 'number', minimum: 0, maximum: 1 }, w: { type: 'number', exclusiveMinimum: 0, maximum: 1 }, h: { type: 'number', exclusiveMinimum: 0, maximum: 1 }, n: { type: ['integer', 'string'] } },
+                    },
+                  },
+                },
               },
               kpi: {
                 type: 'object', required: ['value', 'label'], additionalProperties: false,
@@ -513,14 +576,46 @@ export const panels = {
     if (cells.some((c) => c.title)) out.push(['panels.cells', cells.filter((c) => c.title).map((c) => ({ label: c.title, icon: c.icon }))]);
     cells.forEach((c, i) => {
       if (c.flow) out.push([`panels.cells.${i}.flow.steps`, c.flow.steps]);
+      if (c.cycle) out.push([`panels.cells.${i}.cycle.steps`, c.cycle.steps]);
       if (c.cards) out.push([`panels.cells.${i}.cards.items`, c.cards.items]);
     });
     return out;
   },
   build(ctx, s, a) {
+    const p = s.panels;
+    const first = drawPanels(ctx, s, a, p);
+    const k = first.rows.length;
+    if (p.heights || k !== 2) return first.els;
+    // 2단계 배치(backlog #43): 작성자가 heights를 안 줬으면 줄마다 실제로 쓴 높이를 재고 남는 높이를 다시 나눈다.
+    //   차트 · 그림만 있는 줄이 있으면 그 줄이 남는 높이를 받는다. 없으면 글 줄끼리 똑같이 나눠 한 틈에 몰리지 않게 한다.
+    //   차트 · 그림과 글이 섞인 줄은 그대로 둔다 — 키우면 옆 글 칸이 비고, 줄이면 차트가 작아진다
+    const kind = (r) => (r.grow === r.cells ? 'grow' : r.grow ? 'mixed' : 'fixed');
+    const grow = first.rows.filter((r) => kind(r) === 'grow');
+    const fixed = first.rows.filter((r) => kind(r) === 'fixed');
+    if (!fixed.length || fixed.some((r) => r.need > r.h + 1.5)) return first.els; // 이미 넘치는 줄이 있으면 손대지 않는다(그 오류를 그대로 알린다)
+    const spare = fixed.reduce((t, r) => t + r.h - r.need, 0);
+    const hs = first.rows.map((r) => {
+      if (kind(r) === 'mixed') return r.h;
+      if (grow.length) return kind(r) === 'grow' ? r.h + spare / grow.length : r.need;
+      return r.need + spare / fixed.length;
+    });
+    if (hs.every((h, r) => Math.abs(h - first.rows[r].h) < 4)) return first.els;
+    const before = ctx.issues.slice(first.issueCount);
+    ctx.issues.length = first.issueCount;
+    const second = drawPanels(ctx, s, a, { ...p, heights: hs });
+    const errors = (list) => list.filter((x) => x.level === 'error').length;
+    if (errors(ctx.issues.slice(first.issueCount)) <= errors(before)) return second.els;
+    ctx.issues.length = first.issueCount; // 다시 나눈 쪽이 오류가 더 많으면 첫 배치를 쓴다
+    ctx.issues.push(...before);
+    return first.els;
+  },
+};
+
+/** 칸 배치 그리기 — { els, rows: 줄마다 { h, need(제목 포함 내용 높이), cells(칸 수), grow(차트 · 그림 칸 수) }, issueCount(그리기 전 문제 수) } */
+function drawPanels(ctx, s, a, p) {
+    const issueCount = ctx.issues.length;
     const { tokens } = ctx;
     const PP = P(ctx);
-    const p = s.panels;
     const cells = p.cells;
     const n = cells.length;
     const els = [];
@@ -529,7 +624,7 @@ export const panels = {
     const gap = PP.gap;
     const lay = panelBoxes(p, a, { gap, maxRows: PP['max-rows'] });
     for (const m of lay.issues) ctx.issue('error', id, m, 'SPEC');
-    if (!lay.boxes.length) return els;
+    if (!lay.boxes.length) return { els, rows: [], issueCount };
     const heroCells = cells.filter((c) => c.highlight).length;
     if (heroCells > 1) ctx.issue('error', id, `강조 칸 ${heroCells}개 — 하나만(DS-01)`, 'DS-01');
     // 칸 제목 아이콘(DV-13): 쓰면 제목 있는 모든 칸에
@@ -674,9 +769,20 @@ export const panels = {
       const gapBelow = box.y + box.h - bottom;
       if (gapBelow > box.h * PP['empty-ratio'] && gapBelow > PP['empty-min']) ctx.issue('warn', id, `칸 줄 아래가 ${gapBelow.toFixed(0)}pt 비었습니다(칸 높이 ${box.h.toFixed(0)}pt) — heights로 그 줄을 줄이거나, 칸 구성 요소를 정보가 더 많은 것(차트 · 표 · 카드 · 숫자 띠)으로 바꿉니다. 핵심 문장 띠는 결론 · 요청 · 조건이 있을 때만`, 'DS-41');
     }
-    return els;
-  },
-};
+    // 줄(두 줄 높이 칸은 빼고) — 2단계 배치의 입력
+    const bands = new Map();
+    for (const c of placed) {
+      if (c.box.h >= a.h - 0.5 && lay.rows > 1) continue;
+      const k = rowKey(c.box);
+      const b = bands.get(k) || { y: c.box.y, h: c.box.h, need: 0, cells: 0, grow: 0 };
+      b.need = Math.max(b.need, ends.get(c) - c.box.y + 1, c.A.y + tokens.style('body').lineSpacing - c.box.y + 1); // 구성 요소 자리 하한(DS-40) · 1pt 여유(소수 오차)
+      b.cells += 1;
+      if (GROWS.includes(c.kind)) b.grow += 1;
+      bands.set(k, b);
+    }
+    const rows = [...bands.values()].sort((x, y) => x.y - y.y);
+    return { els, rows: rows.length === lay.rows ? rows : [], issueCount };
+}
 
 /** 칸 배치의 문안 검사용: 칸 안 글이 없는 칸 구성(글 · 목록만)인지 — lint DS-40 */
 export function panelsTextOnly(s) {

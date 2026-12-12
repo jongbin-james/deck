@@ -85,7 +85,7 @@ function barSet(ctx, { data, o, plan, P, max, horizontal, colors }) {
       if (!shown(p, j) || d.values[j] == null) return;
       const str = formatValue(v, p.format || o.dataLabelFormatCode);
       const st = labelStyle(body, p);
-      if (p.offsets?.[j] != null) cv.label(str, r.x + r.w / 2, r.y + r.h / 2 + num(p.offsets[j].dy ?? p.offsets[j]) * el.h, st);
+      if (p.offsets?.[j] != null) cv.label(str, r.x + r.w / 2 + num(p.offsets[j].dx ?? 0) * el.w, r.y + r.h / 2 + num(p.offsets[j].dy ?? p.offsets[j]) * el.h, st);
       else if (o.dataLabelPosition === 'ctr') cv.label(str, r.x + r.w / 2, r.y + r.h / 2, st);
       else if (horizontal) cv.label(str, r.x + r.w + 6, r.y + r.h / 2, st, 'left');
       else cv.label(str, r.x + r.w / 2, r.y - body.lineSpacing / 2, st);
@@ -121,7 +121,15 @@ function series(ctx, d, { P, min, max, color, size, width, plan, format }) {
   pts.forEach((p, j) => {
     if (!p) return;
     dot(cv, p[0], p[1], size / 2, color);
-    if (shown(plan, j)) cv.label(formatValue(num(d.values[j]), plan.format || format), p[0], p[1] - size / 2 - body.lineSpacing / 2, labelStyle(body, plan));
+    if (!shown(plan, j)) return;
+    // 점별 설정(post/charts.js pointLabels와 같은 칸): 자리 t · b · l · r, 계열 이름 앞에, 값 뺌, 세로 옮김
+    const pt = plan.points?.[j] || {};
+    const val = pt.val === false ? '' : formatValue(num(d.values[j]), plan.format || format);
+    const str = [pt.serName ? d.name : '', val].filter(Boolean).join(' ');
+    const dy = num(plan.offsets?.[j]?.dy ?? 0) * ctx.el.h;
+    const r = size / 2 + 4;
+    const at = { t: [p[0], p[1] - r - body.lineSpacing / 2, 'center'], b: [p[0], p[1] + r + body.lineSpacing / 2, 'center'], l: [p[0] - r, p[1], 'right'], r: [p[0] + r, p[1], 'left'] }[pt.pos || 't'];
+    cv.label(str, at[0], at[1] + dy, labelStyle(body, plan), at[2]);
   });
 }
 

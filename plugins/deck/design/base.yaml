@@ -59,6 +59,7 @@ grid:
   lead-gap: 4              # 제목 아래 → 부제. 머리(라벨·제목·부제) 안은 붙이고 본문과는 뗀다
   text-gap: 4              # DS-35 — 글끼리 최소 간격(pt). 같은 줄에 나란한 글 상자 사이가 이보다 좁으면 check 실패
   content-top: { present: 180, read: 168 }   # 본문 시작선 — 모든 본문 장 동일. 「2줄 제목 + 1줄 부제」 · 「1줄 제목 + 2줄 부제」 머리를 담는다
+  content-lift: 16         # 덱 단위 머리 모드 — 덱의 모든 본문 장 머리가 「2줄 제목 + 1줄 부제」보다 이만큼 이상 짧으면 본문 시작선을 이만큼 올림(DS-30 · 덱 안에서는 하나). deck.head: fixed면 끔
   content-bottom: 484
   footer-y: 500            # 꼬리: 출처(왼쪽)·쪽번호(오른쪽)
   footer-h: 20
@@ -73,6 +74,8 @@ chart:
   context: chart-context
   context-2: chart-context-2
   highlight: accent
+  total: chart-context-2   # 폭포 차트 처음 · 끝 합계 막대(짙게) — 증감 막대(step)와 강조 없이도 구분(backlog #83)
+  step: chart-context      # 폭포 차트 늘어남 · 줄어듦 막대(옅게)
   baseline: ink-2
   gridline: none
   max-categories: 12
@@ -101,7 +104,13 @@ diagram:
   line: ink-3              # 연결선(화살표·순환 호·위계와 허브의 잇는 선)과 강조 아닌 점 — 글자 아닌 요소라 ink-3
   axis: line               # 기준선(매트릭스 축 · 타임라인 축)
   dot: { base: 10, highlight: 14 }   # pt — 타임라인·순환의 점 지름
+  cycle: { r-max: 150, r-min: 56, label-w: 200, label-min: 120, gap: 16 }   # pt — 순환도 반지름 범위(영역에 맞춰 줄임) · 라벨 폭 최대 · 최소 · 점 → 라벨 간격
   node-pad: { present: 16, read: 12 }   # pt — 노드 안 여백(flow · hierarchy · hub · steps · swot)
+  flow-gap: 32             # pt — 흐름(flow 장) 노드 사이(화살표 자리)
+  flow-min: 96             # pt — 흐름 장 노드 최소 높이
+  compare-gap: 48          # pt — 비교(compare) 칸 사이(바뀜 화살표 자리). kind: options면 card.gap
+  riser-fill: line-soft    # 계단의 올라간 높이(디딤판 아래) — 글 칸만 면으로 두고 오른 만큼은 옅게(backlog #73)
+  riser-highlight: accent-soft   # 강조 단계의 올라간 높이
 emphasis:                  # DS-01 — 강조는 두 단계: 강조색(진한 면·숫자)과 그 옅은 면
   soft-mix: 0.1            # accent-soft = 강조색 10% + 흰색(surface). deck.accentSoft로 Tailwind 50–100 단계를 직접 줄 수 있다
   strong-ink: ink          # 문장 속 **강조** 글 색 — 굵기 600과 함께, 본문(ink-body)보다 한 단계 짙게(DS-16). 글 색을 따로 정한 곳에서는 그 색
@@ -117,9 +126,11 @@ card:                      # §4.1 카드 · 요점 상자 · 옆 숫자 · 핵�
   list-gap: 12             # pt — 쌓인 문단 · 목록 사이
   section-gap: 32          # pt — 주인공 ↔ 요점 상자 ↔ 핵심 문장 띠
   max-items: 4             # 카드 수 상한(조밀 모드 6)
+  max-span: 5              # 카드 한 장 최대 폭(격자 단 수) — 2장이 전폭으로 늘어 빈 카드처럼 보이지 않게, 왼쪽 맞춤(DS-41 · AT-08, backlog #29)
   unit-gap: 4              # DS-35 — 큰 숫자 끝 → 단위 시작(pt). 숫자 상자 측정 여유(값 크기의 6%)에 더한다 — 카드 · 숫자 띠 · 칸 숫자 공통
   stretch-max: 1.25        # DS-46 — 카드 면은 글 높이의 이 배수까지만 늘린다(남는 높이는 아래 빈칸 → DS-41이 알림). 칸 숫자는 같은 줄 다른 칸 아래 끝까지
-  hollow-ratio: 0.5        # DS-46 — 면(카드 · 칸 숫자 · 결과 카드) 높이 중 글이 차지하는 비율이 이보다 낮으면 빌드 주의
+  stretch-blank: 0.4       # DS-46 — 늘릴 때 가장 짧은 카드의 아래 빈 높이가 면의 이 비율을 넘지 않게(짧은 카드 아래 절반이 비지 않게, backlog #76)
+  hollow-blank: 0.48       # DS-46 — 면(카드 · 칸 숫자 · 결과 카드) 아래 빈 높이(글 끝 → 면 끝) ÷ 면 높이가 이 비율 이상이면 빌드 주의 — 면의 절반 가까이가 빔
   hollow-min: 96           # pt — 이보다 낮은 면은 속 빈 면 검사에서 뺀다
   value-role: title        # DS-18 — 꺼낸 숫자(카드 · 숫자 띠 · 옆 숫자 · 칸 안 숫자 · 합류 결과)의 크기. number(48·56pt)는 본문에 쓰지 않는다
   hero-value-role: cover   # 숫자가 주인공인 장만(cards 패턴 · 카드 hero-max-items개 이하 · 숫자 띠 없음) 한 단계 크게 — 넓으면 value-role
@@ -186,6 +197,7 @@ image:                     # §8 그림 — 원본 비율을 지킨다(contain =
   edge-gap: 24             # pt — 칸 안에 다 보이게(contain) 놓은 그림이 옆 칸 끝선 · 칸 폭보다 이만큼 넘게, 그리고
   edge-ratio: 0.08         #   그림 높이 · 칸 폭의 이 비율 넘게 짧으면 빌드 주의(DS-50 — 끝선 어긋남)
   caption-gap: 4           # pt — 그림 아래 → 설명 글
+  mark: { line: accent, width: 2, dot: 18 }   # 사진 위 표지(panels 그림 칸 marks) — 강조색 테두리 굵기 pt · 번호 점 지름 pt. 강조 예산에 세지 않는다(DS-01)
 gantt:                     # §5 간트(gantt) — 일정 막대. 막대는 맥락 색, 강조 막대 · 이정표 하나만 강조색
   max-rows: 10             # 조밀 14
   bar: chart-context

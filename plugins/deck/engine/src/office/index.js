@@ -46,4 +46,3 @@ export async function officeSession(opts) {
   return { ...r, backend: name };
 }
 
-export { parseSessionOutput } from './mac.js';

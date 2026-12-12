@@ -85,14 +85,6 @@ export async function doctor({ live = false } = {}) {
     add(r.errors.length ? 'FAIL' : 'PASS', `교훈 원장 ${r.lessons}개`, r.errors.length ? `${r.errors[0]} — bin/deck lessons check` : 'library/lessons.yaml');
   }
 
-  // lab: effort 정책 형식 · frontmatter 일치 · 모든 자동 설정을 이기는 환경변수
-  if (lab) try {
-    const { checkFrontmatter } = await import('./effort.js');
-    const errs = checkFrontmatter();
-    add(errs.length ? 'FAIL' : 'PASS', 'effort 정책', errs.length ? `${errs[0]} — bin/deck effort --check` : 'library/effort-policy.yaml ↔ 실행자 · 스킬 frontmatter');
-  } catch (e) {
-    add('FAIL', 'effort 정책', e.message);
-  }
   if (process.env.CLAUDE_CODE_EFFORT_LEVEL) add('WARN', `CLAUDE_CODE_EFFORT_LEVEL=${process.env.CLAUDE_CODE_EFFORT_LEVEL}`, '이 환경변수가 실행자 · 스킬의 effort 자동 설정을 모두 덮습니다 — 자동 설정을 쓰려면 지우세요');
 
   // 서체: 디자인 값(design/base.yaml)에 등록한 굵기마다 설치 파일 · 임베딩 허용 · 중복 설치

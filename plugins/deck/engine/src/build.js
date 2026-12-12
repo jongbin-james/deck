@@ -5,13 +5,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { loadTokens } from './tokens.js';
-import { makeGrid } from './grid.js';
+import { makeGrid, withContentTop } from './grid.js';
 import { checkSpec, loadSpec } from './spec.js';
 import { loadFacts, footnoteTracker, silentTracker, chapterRegistry, chapterOf } from './facts.js';
 import { sourcePages, sourcesTop } from './patterns/people.js';
 import { PATTERNS, slideCharts } from './patterns/index.js';
 import { chartAccent } from './charts.js';
-import { header, footer, area } from './patterns/common.js';
+import { header, footer, area, deckContentTop } from './patterns/common.js';
 import { bottomSlots, kpiStrip } from './patterns/blocks.js';
 import { createPresentation, renderElements } from './render.js';
 import { postProcess } from './post/index.js';
@@ -50,7 +50,11 @@ function summarize(el) {
   if (el.kind === 'icon') o.icon = el.name;
   if (el.kind === 'chart') o.chart = { type: el.chart.type, categories: el.chart.categories.length, series: el.chart.series.length, ...(el.chart.highlight != null ? { highlight: el.chart.highlight } : {}) };
   if (el.plot) o.plot = el.plot; // 도형 차트(DV-14): 그린 값 — check가 스펙과 대조
-  if (el.kind === 'table') o.table = { rows: el.args.rows.length, cols: el.args.colW.length };
+  if (el.kind === 'table') {
+    o.table = { rows: el.args.rows.length, cols: el.args.colW.length };
+    // 칸마다 예측 줄(머리 행 포함) — check ④가 PowerPoint 실제 줄과 대조(backlog #45 · #47)
+    if (el.args.cells) o.cells = el.args.cells.map((row) => row.map((l) => (l ? { text: l.paras.map((p) => p.plain).join('\n'), predicted: l.paras.map((p) => p.lines) } : null)));
+  }
   return o;
 }
 
@@ -174,10 +178,11 @@ function emptyBelow(ctx, s, body, full) {
   }
 }
 
-/** DS-46: 글을 담는 면(face)인데 글이 면 높이의 hollow-ratio도 못 채우면 주의 — 속 빈 카드 */
-function hollowFaces(ctx, s, body) {
+/** DS-46: 글을 담는 면(face)인데 글 아래 빈 높이가 면 높이의 hollow-blank 이상이면 주의 — 속 빈 카드.
+ *  위 여백만큼을 아래에도 쳐 주지 않는다 — 그렇게 재면 아래 절반이 빈 카드가 68–71%로 통과했다(backlog #76) */
+export function hollowFaces(ctx, s, body) {
   const t = ctx.tokens.fm.card;
-  const ratio = t['hollow-ratio'];
+  const ratio = t['hollow-blank'];
   if (ratio == null) return;
   const min = t['hollow-min'] ?? 0;
   const texts = body.filter((el) => el.kind === 'text' || el.kind === 'icon' || el.kind === 'chart' || el.kind === 'table' || el.kind === 'image');
@@ -186,10 +191,8 @@ function hollowFaces(ctx, s, body) {
     if (f.kind !== 'rect' || !f.face || f.h < min) continue;
     const inside = texts.filter((el) => el.x >= f.x - 0.5 && el.x <= f.x + f.w && el.y >= f.y - 0.5 && el.y < f.y + f.h);
     if (!inside.length) continue;
-    const low = Math.max(...inside.map(contentBottom));
-    const pad = Math.min(...inside.map((el) => el.y)) - f.y; // 위 여백만큼은 아래에도 있어야 자연스럽다
-    const used = Math.min(f.h, low - f.y + Math.max(0, pad));
-    if (used / f.h < ratio) hollow.push(`${f.id.slice(s.id.length + 1)} ${Math.round((used / f.h) * 100)}%`);
+    const blank = (f.y + f.h - Math.max(...inside.map(contentBottom))) / f.h;
+    if (blank >= ratio) hollow.push(`${f.id.slice(s.id.length + 1)} 아래 ${Math.round(blank * 100)}% 빔`);
   }
   if (hollow.length) ctx.issue('warn', s.id, `속 빈 면 ${hollow.length}곳(${hollow.join(' · ')}) — 면이 글보다 훨씬 큽니다. 칸 높이를 줄이고 남는 자리는 정보로 채웁니다(DS-46)`, 'DS-46');
 }
@@ -236,7 +239,7 @@ function buildSlide(base, s) {
     // 아래 칸(요점 상자 · 핵심 문장 띠)을 먼저 잡고, 남은 영역을 주인공 패턴에 준다
     // 숫자 띠(kpis)는 위에서 먼저 떼어 낸다 — 아래 칸 비율 검사는 띠를 뺀 영역 기준
     const strip = s.kpis && !pat.auto ? kpiStrip(ctx, s, full) : { els: [], area: full };
-    const slots = pat.auto ? { els: [], area: full } : bottomSlots(ctx, s, strip.area);
+    const slots = pat.auto ? { els: [], area: full } : bottomSlots(ctx, s, strip.area, { descRole: pat.nodeDesc });
     const body = [...strip.els, ...pat.build(ctx, s, slots.area), ...slots.els];
     els.push(...body);
     els.push(...footer(ctx, s));
@@ -270,7 +273,7 @@ export function compose(opts) {
   const { spec, errors } = opts.data ? checkSpec(opts.data) : loadSpec(specPath);
   if (errors.length) return { errors };
   const tokens = loadTokens({ deck: spec.deck });
-  const grid = makeGrid(tokens);
+  let grid = makeGrid(tokens);
   const store = loadFacts(deckDir);
   const issues = [];
   const deckSources = [];
@@ -278,6 +281,9 @@ export function compose(opts) {
     tokens, grid, store, deckSources, issues, deck: spec.deck,
     resolve: (p) => (path.isAbsolute(p) ? p : path.join(deckDir, p)),
   };
+  // 덱 단위 머리 모드: 본문 장 머리가 모두 짧으면 본문 시작선을 올린다(출처 장은 제 시작선 — sourcesTop)
+  const top = deckContentTop(base, spec.slides.filter((s) => PATTERNS[s.pattern].chrome && !PATTERNS[s.pattern].tight));
+  if (top !== grid.contentTop) grid = base.grid = withContentTop(grid, top);
   // 챕터 번호 출처: 본문 장을 먼저 지어 번호를 정하고, 챕터 0 본문 장(요약 등)은 그 뒤에(본문 라벨을 다시 쓴다)
   // 번호 매긴 섹션이 하나도 없는 덱은 챕터 없이 1 · 2 · 3(flat)
   const bodySlides = spec.slides.filter((s) => PATTERNS[s.pattern].chrome && !PATTERNS[s.pattern].auto);
@@ -371,6 +377,7 @@ export async function build(opts) {
     deck: spec.deck.title,
     mode: tokens.mode,
     canvas: [grid.W, grid.H],
+    contentTop: grid.contentTop, // 이 덱의 본문 시작선(덱 단위 머리 모드로 올라갔을 수 있다)
     built: new Date().toISOString(),
     slides: built.map((b, i) => ({ n: i + 1, id: b.s.id, pattern: b.s.pattern, master: b.master, elements: b.els.map(summarize) })),
     sources: deckSources,

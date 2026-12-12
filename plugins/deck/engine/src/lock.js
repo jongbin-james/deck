@@ -1,4 +1,4 @@
-// 사용자 단위 잠금 — 창(Claude 세션) 여럿이 동시에 덱을 만들 때 하나뿐인 자원을 차례로 쓴다(PowerPoint · 좋은 예시 번호).
+// 사용자 단위 잠금 — 창(Claude 세션) 여럿이 동시에 덱을 만들 때 하나뿐인 자원을 차례로 쓴다(PowerPoint).
 // 잠금은 ~/.deck-studio/locks/<이름>.lock 폴더 — mkdir이 원자적이라 먼저 만든 쪽이 주인. 주인 정보 { pid, until, what }.
 // 주인 프로세스가 죽었거나 기한이 지났으면 가져온다(이름을 바꿔 치운 뒤 다시 만든다 — 둘이 동시에 가져가지 않게).
 // 강제 종료는 하지 않는다 — 기다리다 시간이 넘으면 무엇이 쓰고 있는지 알리고 멈춘다.
@@ -73,23 +73,5 @@ export async function withLock(name, fn, { ttl = 15 * 60000, wait = 30 * 60000, 
     if (Date.now() - start > wait) throw waitError(name, wait, r.owner, what);
     if (!told) (told = true), onWait?.(r.owner);
     await new Promise((res) => setTimeout(res, poll));
-  }
-}
-
-/** 짧은 일(번호 매기기 등)용 — 기다리는 동안 스레드를 재운다 */
-export function withLockSync(name, fn, { ttl = 60000, wait = 30000, poll = 50, what = '' } = {}) {
-  const start = Date.now();
-  const nap = new Int32Array(new SharedArrayBuffer(4));
-  for (;;) {
-    const r = tryLock(name, { ttl, what });
-    if (r.release) {
-      try {
-        return fn();
-      } finally {
-        r.release();
-      }
-    }
-    if (Date.now() - start > wait) throw waitError(name, wait, r.owner, what);
-    Atomics.wait(nap, 0, 0, poll);
   }
 }

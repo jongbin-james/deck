@@ -111,15 +111,17 @@ function printIssues(issues) {
 /** PowerPoint 세션 시간 예상(초) — 글 상자마다 줄 조회가 대부분. 제한 = 예상의 1.5배를 30초 단위로 올림, 최소 240 */
 export function sessionEstimate(layoutFile, query = true) {
   let text = 0;
+  let cells = 0;
   let other = 0;
   try {
     const l = JSON.parse(fs.readFileSync(layoutFile, 'utf8'));
-    for (const sl of l.slides || []) for (const el of sl.elements || []) (el.kind === 'text' ? (text += 1) : (other += 1));
+    // 표 칸도 하나씩 조회한다 — 실측(3PL 사본 2026-12-12): 칸 1,400개에 약 120초
+    for (const sl of l.slides || []) for (const el of sl.elements || []) (el.kind === 'text' ? (text += 1) : el.kind === 'table' && el.table ? (cells += el.table.rows * el.table.cols) : (other += 1));
   } catch {
     /* layout.json이 없으면 기본값 */
   }
-  const seconds = Math.round(query ? 20 + 0.2 * text + 0.05 * other : 20 + 0.02 * (text + other));
-  return { text, other, seconds, timeout: Math.max(240, Math.ceil((1.5 * seconds) / 30) * 30) };
+  const seconds = Math.round(query ? 20 + 0.2 * text + 0.15 * cells + 0.05 * other : 20 + 0.02 * (text + cells + other));
+  return { text, cells, other, seconds, timeout: Math.max(240, Math.ceil((1.5 * seconds) / 30) * 30) };
 }
 
 const COMMANDS = {
@@ -159,7 +161,7 @@ const COMMANDS = {
     const query = !flags['no-query'];
     const est = sessionEstimate(path.join(dir, 'layout.json'), query);
     const timeoutS = flags.timeout ? Number(flags.timeout) : est.timeout;
-    if (officeBackend() !== 'none') console.log(`PowerPoint 세션: 글 상자 ${est.text}개 · 그 밖 ${est.other}개 → 예상 ${est.seconds}초, 제한 ${timeoutS}초${query ? '' : ' (줄 조회 생략)'}`);
+    if (officeBackend() !== 'none') console.log(`PowerPoint 세션: 글 상자 ${est.text}개${est.cells ? ` · 표 칸 ${est.cells}개` : ''} · 그 밖 ${est.other}개 → 예상 ${est.seconds}초, 제한 ${timeoutS}초${query ? '' : ' (줄 조회 생략)'}`);
     const r = await officeSession({
       pptx: path.join(dir, 'deck.pptx'),
       pdf: path.join(dir, 'deck.pdf'),
@@ -502,8 +504,8 @@ const COMMANDS = {
     return 0;
   },
 
-  /** 스토리라인 제목만 차례로 — 가로 논리 점검 · 목차 확인 질문용. apply: 화면에서 고친 목차를 그대로 옮김 */
-  async story(pos) {
+  /** 흐름 보기 — 줄거리 → 장마다 [관계어] 제목 — 부제 · 목표(--titles 제목만 · --spec 구성본과 대조). apply: 화면에서 고친 목차를 그대로 옮김 */
+  async story(pos, flags = {}) {
     if (pos[0] === 'apply') {
       const P = await import('./progress.js');
       const { applyStoryReview } = await import('./story-apply.js');
@@ -520,23 +522,17 @@ const COMMANDS = {
       if (r.staleNumbers.length) console.log(`  뺀 장에만 쓰던 핵심 수치 ${r.staleNumbers.length}줄이 남았습니다 — 표에서 지우세요:\n${r.staleNumbers.map((l) => `    ${l}`).join('\n')}`);
       return 0;
     }
-    const { parseStoryline } = await import('./lint.js');
+    const { flowText, specFlow } = await import('./story.js');
     const deck = resolveDeck(pos[0]);
+    if (flags.spec) {
+      const r = specFlow(deck);
+      console.log(r.text);
+      if (r.changed.length) console.log(`\n목차와 다른 장 ${r.changed.length}개(${r.changed.join(', ')}) — 바뀐 제목 · 부제가 그 장의 목표와 앞뒤 잇기를 그대로 지키는지 읽습니다. 뜻이 바뀌었으면 되돌리거나 목차를 다시 확인받습니다`);
+      return 0;
+    }
     const f = path.join(deck, '02_story', 'storyline.md');
     if (!fs.existsSync(f)) throw new Error('02_story/storyline.md가 없습니다');
-    const text = fs.readFileSync(f, 'utf8');
-    const msg = (text.match(/##\s*한 줄 메시지\s*\n+([^\n#][^\n]*)/) || [])[1];
-    if (msg) console.log(`한 줄 메시지: ${msg.trim()}\n`);
-    let sec = null;
-    for (const s of parseStoryline(text)) {
-      const se = s.fields['섹션'] || '';
-      if (se && se !== sec) {
-        console.log(`[${se}]`);
-        sec = se;
-      }
-      const ev = s.fields['근거'] ? `  (${s.fields['근거']})` : '';
-      console.log(`${s.id}  ${s.fields['제목'] || `(제목 없음 — ${s.fields['장 유형'] || s.head})`}${ev}`);
-    }
+    console.log(flowText(fs.readFileSync(f, 'utf8'), { titles: !!flags.titles }));
     return 0;
   },
 
@@ -600,7 +596,7 @@ const COMMANDS = {
     throw new Error('사용: deck feedback add "내용" --type copy|design|logic|fact [--slide s03] · import <의견 파일> --types … · close FB-01 --note "…" --lesson L-01|--once "사유" · reject FB-01 --note "…" · list');
   },
 
-  // ── 교훈 원장 · 좋은 예시(학습 고리) ─────────────────────
+  // ── 교훈 원장(학습 고리) ─────────────────────
   async lessons(pos, flags) {
     const L = await import('./lessons.js');
     const sub = pos[0];
@@ -630,22 +626,22 @@ const COMMANDS = {
     throw new Error('사용: deck lessons [--checklist] [--type design,copy] · lessons check · lessons find 낱말… · lessons layers');
   },
 
-  async exemplar(pos, flags) {
-    const L = await import('./lessons.js');
-    if (pos[0] === 'add') {
-      const deck = resolveDeck(pos[2]);
-      const dir = versionDir(deck, { version: typeof flags.version === 'string' ? flags.version : 'latest' });
-      const r = L.addExemplar(deck, { page: pos[1], version: path.basename(dir), why: typeof flags.why === 'string' ? flags.why : '', kind: typeof flags.kind === 'string' ? flags.kind : 'praise', slide: typeof flags.slide === 'string' ? flags.slide : '' });
-      console.log(`${r.id} 저장 — library/exemplars/${r.file}`);
+  /** 쌓인 중간 판의 장 그림 · PDF · 왕복 사본 지우기 — 기본은 미리 보기, --yes가 있어야 지운다 */
+  async prune(pos, flags) {
+    const R = await import('./prune.js');
+    const deck = resolveDeck(pos[0]);
+    const plan = flags.yes ? R.prune(deck) : R.prunePlan(deck);
+    const kept = [...plan.keep].map(([v, why]) => `${v}(${[...new Set(why)].join(' · ')})`).join(' · ');
+    console.log(`판 ${plan.versions.length}개 — 남기는 판: ${kept || '없음'}`);
+    if (!plan.items.length) {
+      console.log('지울 것 없음');
       return 0;
     }
-    if (pos[0] === 'list' || !pos[0]) {
-      const ex = L.loadExemplars();
-      if (!ex.length) console.log('좋은 예시가 없습니다');
-      for (const e of ex) console.log(`${e.id} ${e.deck} ${e.version} p${e.page} [${e.kind}] — ${e.why}`);
-      return 0;
-    }
-    throw new Error('사용: deck exemplar add <쪽번호> --why "무엇이 좋았나" [--version vN] [--kind praise|draft] [--slide sNN] · exemplar list');
+    const byV = new Map();
+    for (const it of plan.items) byV.set(it.version, (byV.get(it.version) || 0) + it.bytes);
+    console.log(`${flags.yes ? '지움' : '지울 것'}: 판 ${byV.size}개(${[...byV.keys()].join(' · ')})의 장 그림 · PDF · 왕복 사본 ${plan.items.length}개 · ${R.mb(plan.bytes)} — deck.pptx · layout · 기록은 남김`);
+    if (!flags.yes) console.log('지우려면 deck prune --yes');
+    return 0;
   },
 
   /** 승인한 판을 final/로 */
@@ -678,33 +674,6 @@ const COMMANDS = {
     fs.writeFileSync(path.join(fin, 'VERSION'), `${v}\n${new Date().toISOString()}\n${noPdf ? 'pdf: none\n' : ''}${scrubbed ? `paths-removed: ${scrubbed}\n` : ''}`);
     console.log(`최종본: ${path.relative(PROJECT, fin)}/${name}.pptx${noPdf ? ' (PDF 없음 — PowerPoint 연동 없이 만든 판. PowerPoint에서 PDF로 저장하세요)' : ' · .pdf'} (${v})`);
     if (scrubbed) console.log(`  그림 설명에 남아 있던 작업 폴더 경로 ${scrubbed}곳을 지웠습니다 — 그래서 ${v}/deck.pptx와 파일 내용이 다릅니다(보이는 것은 같음)`);
-    return 0;
-  },
-
-  // ── effort: 위임 · 메인 판단 턴의 추론 깊이 ─────────────
-  async effort(pos, flags) {
-    const E = await import('./effort.js');
-    if (flags.table) {
-      console.log(E.policyTable());
-      return 0;
-    }
-    if (flags.check) {
-      const errs = E.checkFrontmatter();
-      for (const e of errs) console.log(`  오류 ${e}`);
-      console.log(errs.length ? `판정: FAIL ${errs.length}건 — 정본은 library/effort-policy.yaml` : '판정: PASS — frontmatter와 정책 일치');
-      return errs.length ? 1 : 0;
-    }
-    const target = pos[0];
-    if (!target) throw new Error('사용: deck effort <실행자|스킬|main> [덱] [--round N] [--items N] [--kind 종류] [--recur] · --table · --check');
-    let deck = null;
-    try {
-      deck = resolveDeck(pos[1]);
-    } catch {
-      /* 덱 없이도 정책만으로 판정 */
-    }
-    const r = E.decide(target, { round: flags.round, items: flags.items, kind: flags.kind, recur: !!flags.recur }, { signals: E.deckSignals(deck) });
-    console.log(`${r.target} → ${r.level}`);
-    console.log(`  근거: ${r.reasons.join(' · ')}${deck ? '' : ' (덱 없음 — 재발 · 판돈 미반영)'}`);
     return 0;
   },
 
@@ -790,13 +759,14 @@ const HELP = `사용: deck <명령> [인자] [덱] [옵션]   (덱을 빼면 이
   use <덱> · progress [--stages|--all] · done N [--confirm "사유"] · reopen N --reason "…"
   wait "무엇" · received "무엇" · note "한 줄"
 리서치·검사
-  facts check|merge · story · story apply <의견 파일>(화면에서 고친 목차를 옮김) · draft apply <의견 파일>(시안 화면에서 고친 제목 · 부제를 옮김) · lint [파일] [--rules] [--json] · patterns [이름 … | --all | --json](이름을 주면 칸 · 예산 · 예) · icons [영어 낱말] [--limit N]
+  facts check|merge · story [--titles | --spec] · story apply <의견 파일>(화면에서 고친 목차를 옮김) · draft apply <의견 파일>(시안 화면에서 고친 제목 · 부제를 옮김) · lint [파일] [--rules] [--json] · patterns [이름 … | --all | --json](이름을 주면 칸 · 예산 · 예) · icons [영어 낱말] [--limit N]
   brand <회사 PPTX> [--out 폴더]                    색 · 제목 서체 · 로고 후보 뽑기(원본은 읽기만)
   logo ink <PNG> [--color FFFFFF]                  로고 가공본(잉크색 · 흰색)을 같은 폴더에 새 파일로 — 바탕에 묻히는 로고(DS-37)
 만들기
   render [--force] [--timeout 초] [--no-query]   작업본(04_out/work)에 덮어씀 = build → pdf → shots(PowerPoint가 없으면 preview) → check
   snapshot [--force]                              작업본을 보여 줄 판(vN)으로 고정 — 시안 · 수정본 확인 때만
   finalize [--version vN]                         마지막 판(또는 지정 판)을 final/로
+  prune [--yes]                                   중간 판의 장 그림 · PDF 정리(마지막 두 판 · 승인 판 · 최종본 판은 남김) — 기본은 미리 보기
   build · pdf · shots · check [--version work|vN]  render를 나눠서
   preview                                         PowerPoint 없이 장 그림(작업본) — 보기용, 판정에는 안 씀
   layout [sNN …] [--version work|vN]              빌드한 장의 배치를 글로(줄바꿈 · 빈 자리)
@@ -806,9 +776,6 @@ const HELP = `사용: deck <명령> [인자] [덱] [옵션]   (덱을 빼면 이
   feedback close FB-01 --note "…"${IS_PLUGIN ? '' : ' --lesson L-01|--once "사유"'} · feedback reject FB-01 --note "…"
 ${IS_PLUGIN ? '' : `학습(재발 방지)
   lessons [--checklist] [--type design,copy] · lessons check · lessons find 낱말… · lessons layers
-  exemplar add <쪽번호> --why "…" [--version vN] [--kind praise|draft] [--slide sNN] · exemplar list
-effort(추론 깊이 — 정본 library/effort-policy.yaml)
-  effort <실행자|스킬|main> [--round N] [--items N] [--kind overflow|copy|design|logic] [--recur] · effort --table · effort --check
 `}환경
   doctor [--live]${IS_PLUGIN ? '' : ' · selftest [--live]'}`;
 

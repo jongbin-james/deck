@@ -6,12 +6,12 @@ import path from 'node:path';
 import * as yaml from 'js-yaml';
 import { editableIds, subKey } from '../draft-apply.js';
 import { feedbackItems, gateHash, isLegacy, isQuick, latestSnapshot, loadFactList, openStage, researchOf, snapshots } from '../progress.js';
-import { parseStoryline } from '../lint.js';
-import { readFrontmatter } from '../tokens.js';
+import { parseStoryline, parseSpine, parseLink, storyMessageOf } from '../story.js';
+import { SIZES, readFrontmatter } from '../tokens.js';
 
 const STAGES = [['input', '입력'], ['research', '자료'], ['story', '목차'], ['draft', '시안'], ['final', '완료']];
 const RESEARCH_NOTE = { none: '받은 자료만', augment: '받은 자료와 공개 자료', full: '전면 조사' };
-/** 본문이 아닌 장 — 「장 유형」 · 「패턴」 첫 낱말 → 화면에 붙일 이름(빈 값은 이름 없이). 낱말 목록은 lint.js NOT_BODY와 같다(studio.test.js가 대조) */
+/** 본문이 아닌 장 — 「장 유형」 · 「패턴」 첫 낱말 → 화면에 붙일 이름(빈 값은 이름 없이). 낱말 목록은 story.js NOT_BODY와 같다(studio.test.js가 대조) */
 export const FRAME_LABEL = { cover: '표지', 표지: '표지', section: '간지', 간지: '간지', statement: '', 진술: '', closing: '맺음', 마무리: '맺음', 맺음: '맺음', agenda: '목차', 목차: '목차', sources: '출처', 출처: '출처' };
 const ORDINAL = ['', '첫', '두 번째', '세 번째', '네 번째', '다섯 번째'];
 export const versionText = (v) => `${ORDINAL[Number(v.slice(1))] || `${v.slice(1)}번째`} 판`;
@@ -64,7 +64,7 @@ export const plain = (t) => String(t ?? '').replace(/\[\^[^\]]+\]/g, '').replace
 export const titleOf = (dir) => plain(briefOf(dir).title || specOf(dir)?.deck?.title || path.basename(dir).replace(/^\d{4}-\d{2}-/, ''));
 export const sizeOf = (dir) => {
   const s = String(briefOf(dir).size || specOf(dir)?.deck?.size || '16x9').replace(':', 'x');
-  return ['16x9', '4x3', 'a4'].includes(s) ? s : '16x9';
+  return SIZES.includes(s) ? s : '16x9';
 };
 
 // ── 파일 ──────────────────────────────────────────────
@@ -116,7 +116,13 @@ const valueText = (f) => (f.value == null ? '' : `${typeof f.value === 'object' 
 function storyItems(dir) {
   return storySlides(dir).map((s) => {
     const k = frameKey(s);
-    return { id: s.id, title: plain(s.fields['제목'] || s.head), subtitle: plain(s.fields['부제']), section: plain(s.fields['섹션']), kind: k ? 'frame' : 'body', ...(k && FRAME_LABEL[k] ? { label: FRAME_LABEL[k] } : {}) };
+    const link = parseLink(s.fields['잇기']);
+    return {
+      id: s.id, title: plain(s.fields['제목'] || s.head), subtitle: plain(s.fields['부제']), section: plain(s.fields['섹션']), kind: k ? 'frame' : 'body',
+      ...(k && FRAME_LABEL[k] ? { label: FRAME_LABEL[k] } : {}),
+      ...(!k && s.fields['목표'] ? { goal: plain(s.fields['목표']) } : {}),
+      ...(!k && link ? { link: link.word } : {}),
+    };
   });
 }
 
@@ -152,7 +158,14 @@ function replies(dir, kinds) {
   return { items, round: files.length + 1 };
 }
 
-const storyMessage = (dir) => plain((read(storyFile(dir)).match(/##\s*한 줄 메시지\s*\n+(?:<!--[\s\S]*?-->\s*)?([^\n#][^\n]*)/) || [])[1] || titleOf(dir));
+const storyMessage = (dir) => plain(storyMessageOf(read(storyFile(dir))) || titleOf(dir));
+
+/** 줄거리 — 화면은 보기만(고치기는 제목 · 부제 · 순서 · 의견) */
+function storySpine(text) {
+  const sp = parseSpine(text);
+  if (!sp || !sp.sections.length) return null;
+  return { start: plain(sp.start), end: plain(sp.end), questions: sp.questions.map(plain), sections: sp.sections.map((x) => ({ name: plain(x.name), claim: plain(x.claim), question: plain(x.question) })) };
+}
 
 export function storyView(dir, { question = '' } = {}) {
   const text = read(storyFile(dir));
@@ -173,6 +186,7 @@ export function storyView(dir, { question = '' } = {}) {
   return {
     hash: gateHash(dir, '목차'),
     message: storyMessage(dir),
+    spine: storySpine(text),
     requested: Number(briefOf(dir).length) || items.filter((x) => x.kind === 'body').length,
     items,
     numbers: cited.map((r) => ({ label: r.label, value: r.value, source: src(r.fact), kind: r.fact.type })),

@@ -176,21 +176,34 @@ function setFormat(dLbls, code) {
 const DLBL_PARTS = ['numFmt', 'spPr', 'txPr', 'dLblPos', 'showLegendKey', 'showVal', 'showCatName', 'showSerName', 'showPercent', 'showBubbleSize', 'separator'];
 
 /**
- * 점별 라벨: 숨김(c:delete) 또는 기본 자리에서 옮김(c:layout). 옮김 값 = 차트 높이에 대한 비율(숫자, 세로만)
- * 또는 { dx, dy }(차트 폭 · 높이에 대한 비율) — 면적 차트 끝 라벨을 띠 끝 오른쪽으로
+ * 점별 라벨 덮어쓰기 — 숨김(hide: c:delete), 옮김(offsets: c:layout), 점별 설정(points: { idx: { pos, serName, val } }).
+ * 옮김 값 = 차트 높이에 대한 비율(숫자, 세로만) 또는 { dx, dy }(차트 폭 · 높이에 대한 비율) — 면적 차트 끝 라벨을 띠 끝 오른쪽으로.
+ * pos = dLblPos(t · b · l · r · ctr), serName = 계열 이름을 앞에(구분자 공백 — c:separator는 직접 넣는다), val: false = 값을 뺌(이름만).
+ * 점 하나를 덮어쓸 때는 c:dLbls의 numFmt · spPr · txPr · dLblPos · show*를 함께 적는다. showLeaderLines는 넣지 않는다(tech-notes)
  */
-function pointLabels(doc, dLbls, hide = [], offsets = {}) {
+function pointLabels(doc, dLbls, hide = [], offsets = {}, points = {}) {
   const parts = DLBL_PARTS.flatMap((n) => kids(dLbls, C_NS, n));
+  const hidden = new Set(hide.map(Number));
+  const custom = [...new Set([...Object.keys(offsets), ...Object.keys(points)].map(Number))].filter((i) => !hidden.has(i));
+  const body = (idx) => {
+    const off = offsets[idx];
+    const pt = points[idx] || {};
+    const by = new Map(parts.map((p) => [p.localName, p.cloneNode(true)]));
+    if (pt.pos) by.set('dLblPos', el(doc, C_NS, 'c:dLblPos', { val: pt.pos }));
+    if (pt.serName) {
+      by.set('showSerName', el(doc, C_NS, 'c:showSerName', { val: 1 }));
+      by.set('separator', el(doc, C_NS, 'c:separator', {}, [doc.createTextNode(' ')]));
+    }
+    if (pt.val === false) by.set('showVal', el(doc, C_NS, 'c:showVal', { val: 0 }));
+    const layout = off == null ? [] : [el(doc, C_NS, 'c:layout', {}, [el(doc, C_NS, 'c:manualLayout', {}, [
+      el(doc, C_NS, 'c:x', { val: typeof off === 'object' ? off.dx || 0 : 0 }),
+      el(doc, C_NS, 'c:y', { val: typeof off === 'object' ? off.dy || 0 : off }),
+    ])])];
+    return [el(doc, C_NS, 'c:idx', { val: idx }), ...layout, ...DLBL_PARTS.filter((n) => by.has(n)).map((n) => by.get(n))];
+  };
   const items = [
-    ...hide.map((idx) => [Number(idx), el(doc, C_NS, 'c:dLbl', {}, [el(doc, C_NS, 'c:idx', { val: idx }), el(doc, C_NS, 'c:delete', { val: 1 })])]),
-    ...Object.entries(offsets).map(([idx, off]) => [Number(idx), el(doc, C_NS, 'c:dLbl', {}, [
-      el(doc, C_NS, 'c:idx', { val: idx }),
-      el(doc, C_NS, 'c:layout', {}, [el(doc, C_NS, 'c:manualLayout', {}, [
-        el(doc, C_NS, 'c:x', { val: typeof off === 'object' ? off.dx || 0 : 0 }),
-        el(doc, C_NS, 'c:y', { val: typeof off === 'object' ? off.dy || 0 : off }),
-      ])]),
-      ...parts.map((p) => p.cloneNode(true)),
-    ])]),
+    ...[...hidden].map((idx) => [idx, el(doc, C_NS, 'c:dLbl', {}, [el(doc, C_NS, 'c:idx', { val: idx }), el(doc, C_NS, 'c:delete', { val: 1 })])]),
+    ...custom.map((idx) => [idx, el(doc, C_NS, 'c:dLbl', {}, body(idx))]),
   ].sort((a, b) => a[0] - b[0]);
   // c:dLbl은 c:dLbls의 맨 앞에, idx 순서로
   const first = dLbls.firstChild;
@@ -232,7 +245,7 @@ export async function applyChartPlans(pptxPath, plans) {
       else {
         if (p.color) setLabelColor(doc, dLbls, p.color);
         if (p.format) setFormat(dLbls, p.format);
-        pointLabels(doc, dLbls, p.hide || [], p.offsets || {});
+        pointLabels(doc, dLbls, p.hide || [], p.offsets || {}, p.points || {});
       }
     }
     let out = new XMLSerializer().serializeToString(doc);

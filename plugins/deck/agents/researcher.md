@@ -41,7 +41,7 @@ skills: ["deck:deck-research"]
 
 ## 읽는 것
 
-- `deck-research` SKILL.md(RS 원자) · `references/schema.md` · `references/source-tiers.md` · `references/notes-format.md`
+- `deck-research` 스킬의 `references/schema.md` · `references/source-tiers.md` · `references/notes-format.md`(SKILL.md는 앞머리 `skills:`로 이미 실려 있다)
 - 덱의 `brief.md` — 목적 · 청중 · 기준 시점 · 금지어
 
 ## 절차

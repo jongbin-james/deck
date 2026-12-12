@@ -9,6 +9,7 @@ export function makeGrid(tokens) {
   const pick = (v) => (v && typeof v === 'object' ? v[tokens.mode] : v);
   const span = (c0, n) => ({ x: mx + c0 * (g.column + g.gutter), w: n * g.column + (n - 1) * g.gutter });
   const contentTop = pick(g['content-top']);
+  const contentLift = pick(g['content-lift']) || 0;
   const contentBottom = pick(g['content-bottom']);
   return {
     W,
@@ -25,6 +26,7 @@ export function makeGrid(tokens) {
     titleW: span(0, g['title-cols']).w,
     leadGap: pick(g['lead-gap']),
     contentTop,
+    contentLift,
     contentBottom,
     contentH: contentBottom - contentTop,
     footerY: pick(g['footer-y']),
@@ -32,6 +34,11 @@ export function makeGrid(tokens) {
     /** 간격 단위로 반올림(4pt) */
     snap: (v) => Math.round(v / tokens.fm.spacing.base) * tokens.fm.spacing.base,
   };
+}
+
+/** 본문 시작선만 바꾼 격자 — 덱 단위 머리 모드(patterns/common.js deckContentTop · build.js compose) */
+export function withContentTop(grid, top) {
+  return { ...grid, contentTop: top, contentH: grid.contentBottom - top };
 }
 
 export const PT_PER_IN = 72;

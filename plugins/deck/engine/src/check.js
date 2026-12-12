@@ -17,7 +17,7 @@ import { midWordBreaks } from './measure.js';
 import { lineWidth } from './text.js';
 import { missingFonts } from './fonts.js';
 import { pathDescrs } from './post/index.js';
-import { waterfallSeries, isShapeChart, chartFacts } from './charts.js';
+import { waterfallSeries, isShapeChart, chartFacts, matchChartFacts } from './charts.js';
 
 const PY = path.join(ROOT, '.venv/bin/python');
 const VALIDATE = path.join(ROOT, 'engine/vendor/anthropic-pptx/office/validate.py');
@@ -222,7 +222,37 @@ export async function check({ deckDir, outDir, specPath, qaDir }) {
           }
         }
       }
-      r.details.unshift(`글상자 ${compared}개 비교`);
+      // 표 칸(backlog #45 · #47): 어절 끊김은 실패, 행의 실제 줄이 예측과 다르면 주의 — 예측이 많으면 그 행만 필요 이상 높고(들쭉날쭉),
+      // 적으면 PowerPoint가 행을 늘려 표가 아래로 길어진다
+      const cellsAt = new Map((session.cells || []).map((c) => [`${c.slide}:${c.name}:${c.row}:${c.col}`, c]));
+      let cellsCompared = 0;
+      for (const sl of layout.slides) {
+        for (const el of sl.elements) {
+          if (el.kind !== 'table' || !el.cells) continue;
+          el.cells.forEach((row, ri) => {
+            let pMax = 0;
+            let aMax = 0;
+            let seen = 0;
+            row.forEach((cell, ci) => {
+              if (!cell) return;
+              const p = cell.predicted.reduce((n, x) => n + x.length, 0);
+              pMax = Math.max(pMax, p);
+              const a = cellsAt.get(`${sl.n}:${el.id}:${ri + 1}:${ci + 1}`);
+              if (!a) return;
+              seen += 1;
+              cellsCompared += 1;
+              aMax = Math.max(aMax, a.lineCount);
+              const breaks = midWordBreaks(cell.text, a.lines);
+              if (breaks.length) fail(r, `${el.id} ${ri ? `${ri}행` : '머리 행'} ${ci + 1}열: 한글 어절 중간 줄바꿈 ${breaks.map((b) => `「${b.before}|${b.after}」`).join(' ')} — 칸 글을 줄이거나 열 폭(width)을 바꿉니다`);
+            });
+            if (!seen || aMax === pMax) return;
+            const where = `${el.id} ${ri ? `${ri}행` : '머리 행'}`;
+            if (aMax < pMax) warn(r, `${where}: 실제 ${aMax}줄 < 예측 ${pMax}줄 — 이 행만 필요 이상 높아 행 높이가 들쭉날쭉합니다`);
+            else warn(r, `${where}: 실제 ${aMax}줄 > 예측 ${pMax}줄 — PowerPoint가 행을 늘려 표가 아래로 길어집니다`);
+          });
+        }
+      }
+      r.details.unshift(`글상자 ${compared}개${cellsCompared ? ` · 표 칸 ${cellsCompared}개` : ''} 비교`);
     }
     results.push(r);
   }
@@ -264,22 +294,10 @@ export async function check({ deckDir, outDir, specPath, qaDir }) {
     const r = item('facts', '차트 값 ↔ facts.yaml');
     let n = 0;
     for (const s of spec.slides) {
-      for (const se of slideCharts(s).flatMap((c) => chartFacts(c.chart))) {
-        if (!se.fact) {
-          warn(r, `${s.id}: 「${se.name}」에 fact 연결 없음(DV-09)`);
-          continue;
-        }
-        const f = store.fact(se.fact);
-        if (!f) {
-          fail(r, `${s.id}: ${se.fact}가 facts.yaml에 없음`);
-          continue;
-        }
-        n += 1;
-        if (Array.isArray(f.value)) {
-          if (JSON.stringify(f.value) !== JSON.stringify(se.values)) fail(r, `${s.id}: 「${se.name}」 값 ${JSON.stringify(se.values)} ≠ ${se.fact} ${JSON.stringify(f.value)}`);
-        } else if (typeof f.value === 'number' && se.values.length && !se.values.includes(f.value)) { // 값 없이 출처만 단 항목(벤 집합 이름)은 존재만 본다
-          fail(r, `${s.id}: 「${se.name}」 값에 ${se.fact}(${f.value})가 없음`);
-        }
+      for (const c of slideCharts(s)) {
+        const m = matchChartFacts(c.chart, { lookup: (id) => store.fact(id), footnotes: s.footnotes || [] });
+        n += m.linked;
+        for (const p of m.problems) (p.level === 'error' ? fail : warn)(r, `${s.id}: ${p.msg}`);
       }
     }
     if (!n && r.status === 'PASS') r.status = 'SKIP';
@@ -306,6 +324,16 @@ export async function check({ deckDir, outDir, specPath, qaDir }) {
           const ox = Math.min(ax + aw, bx + bw) - Math.max(ax, bx);
           const oy = Math.min(ay + ah, by + bh) - Math.max(ay, by);
           if (ox > 1 && oy > 1) fail(r, `${sl.id}: ${texts[i].id} ↔ ${texts[j].id} 겹침 ${ox.toFixed(0)}×${oy.toFixed(0)}pt`);
+        }
+      }
+      // 글 ↔ 표: 표 위에 걸친 글(출처 장 부제가 표 머리를 덮던 것 — backlog #94)
+      for (const tb of sl.elements.filter((e) => e.kind === 'table')) {
+        const [bx, by, bw, bh] = tb.box;
+        for (const t of texts) {
+          const [ax, ay, aw, ah] = t.content || t.box;
+          const ox = Math.min(ax + aw, bx + bw) - Math.max(ax, bx);
+          const oy = Math.min(ay + ah, by + bh) - Math.max(ay, by);
+          if (ox > 1 && oy > 1) fail(r, `${sl.id}: ${t.id} ↔ ${tb.id}(표) 겹침 ${ox.toFixed(0)}×${oy.toFixed(0)}pt`);
         }
       }
     }

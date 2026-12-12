@@ -10,9 +10,21 @@ const NUMERIC = /^[−+\-]?[\d.,]+\s*(%p?|배|x|조|억|만|천|원|명|곳|건|
 // 빈 값 자리표(「-」 「–」 「—」)는 열 정렬 판정에서 뺀다 — 숫자 열에 섞여도 왼쪽으로 갈리지 않게
 const PLACEHOLDER = /^[-–—]$/;
 
+// 금액 묶음: 「1억 2,000만 원」 「3.2억」 — 큰 단위가 겹친 숫자
+const AMOUNT = /^[\d.,]+\s*(조|억|만|천)(\s*[\d.,]+\s*(억|만|천))*\s*(원|달러)?$/;
+// 숫자 앞뒤에 붙어도 숫자 열로 보는 말(backlog #87): 앞 「약 · 월 · 연 · 최대…」 · 통화 기호, 뒤 「/년」 · 끝 괄호 「(연)」
+const LEAD = /^(약|월|연|년|주|일|최대|최소|평균|총)\s+/;
+const CURRENCY = /^[₩$€¥]\s*/;
+const TAIL = /(\s*\/\s*(년|월|주|일|건|개|명|회))?(\s*\([^)]*\))?$/;
+
 export function isNumericCell(v) {
   if (typeof v === 'number') return true;
-  return NUMERIC.test(plainText(String(v ?? '')).trim());
+  const t = plainText(String(v ?? '')).trim();
+  if (NUMERIC.test(t)) return true;
+  const core = t.replace(LEAD, '').replace(CURRENCY, '').replace(TAIL, '').trim();
+  if (!core || !/\d/.test(core)) return false;
+  // 범위 「1,200만~1,500만 원」 — 물결 · 줄표로 나눈 조각마다 숫자
+  return core.split(/\s*[~–]\s*/).every((part) => NUMERIC.test(part) || AMOUNT.test(part));
 }
 
 export function isPlaceholderCell(v) {
@@ -60,7 +72,6 @@ export function tableArgs(tokens, spec, box, id, over = null) {
   if (cols.length > maxC) issues.push(`표 ${cols.length}열 > ${maxC}열(DV-24)`);
   const weights = cols.map((c) => c.width || 1);
   const sum = weights.reduce((a, b) => a + b, 0);
-  const colW = weights.map((w) => (box.w * w) / sum);
   const filled = (ci) => rowsIn.map((r) => r.cells[ci]).filter((v) => v !== '' && v != null && !isPlaceholderCell(v));
   const aligns = cols.map((c, ci) => c.align || (filled(ci).length && filled(ci).every((v) => isNumericCell(v)) ? 'right' : 'left'));
   const ink = tokens.color(tokens.fm.table['head-rule']);
@@ -75,8 +86,14 @@ export function tableArgs(tokens, spec, box, id, over = null) {
   // 열 사이 간격을 양쪽 셀이 반씩 나눠 가진다. 첫 열 왼쪽·끝 열 오른쪽은 0.
   // 오른쪽 정렬 열 바로 뒤에 왼쪽 정렬 열이 오면 글자가 맞붙으므로 그 경계만 두 배(DV-22).
   const boundary = (ci) => (aligns[ci] === 'right' && aligns[ci + 1] === 'left' ? 2 * gap : gap); // ci | ci+1 사이
-  // 강조 열은 옅은 면이 깔리므로 표 가장자리에서도 글과 면 끝을 띄운다
-  const edge = (ci) => (hiCols[ci] ? gap / 2 : 0);
+  // 강조 열 · 강조 행은 옅은 면이 깔리므로 표 가장자리에서도 글과 면 끝을 띄운다 — 강조 행이 있으면 모든 행의 첫 · 끝 칸을
+  // 같이 띄워 한 열의 글 시작선을 맞춘다(backlog #86)
+  const strongRow = rowsIn.some((r) => r.strong);
+  const edge = (ci) => (hiCols[ci] || strongRow ? gap / 2 : 0);
+  // 가장자리 여백은 열 비율 밖에서 떼어 가장자리 열에 더한다 — 좁은 첫 · 끝 열(패턴 번호 등)의 글 자리가 그대로 남게
+  const edgeW = (ci) => (ci === 0 ? edge(0) : 0) + (ci === cols.length - 1 ? edge(ci) : 0);
+  const edgeSum = cols.reduce((a, _, ci) => a + edgeW(ci), 0);
+  const colW = weights.map((w, ci) => ((box.w - edgeSum) * w) / sum + edgeW(ci));
   const cellPad = (ci) => [ci === 0 ? edge(ci) : boundary(ci - 1) / 2, ci === cols.length - 1 ? edge(ci) : boundary(ci) / 2];
 
   const measure = (text, style, w, ci, align) => {

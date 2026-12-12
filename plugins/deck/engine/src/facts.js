@@ -39,9 +39,19 @@ export function shortCite(src) {
   return `${who}${date ? `(${date})` : ''}`;
 }
 
+/** 자료명이 발행처로 시작하면 발행처를 한 번만 쓴다 — 「Y사 Y사 회사 소개」(backlog #40). 반환 [발행처 | null, 자료명] */
+export function publisherTitle(src = {}) {
+  const pub = String(src.publisher || '').trim();
+  const title = String(src.title || '').trim();
+  const squash = (x) => x.replace(/\s+/g, '');
+  if (pub && title && squash(title).startsWith(squash(pub))) return [null, title];
+  return [pub || null, title || null];
+}
+
 /** 출처 장용 전체 표기 */
 export function fullCite(src, opts = {}) {
-  const parts = [src.publisher, src.title ? `「${src.title}」` : null, fmtDate(src.date)].filter(Boolean);
+  const [pub, title] = publisherTitle(src);
+  const parts = [pub, title ? `「${title}」` : null, fmtDate(src.date)].filter(Boolean);
   let s = parts.join(', ');
   if (src.url) s += `. ${src.url}`;
   else if (src.file && opts.files !== 'hide') s += `. ${path.basename(String(src.file))}`;
@@ -233,7 +243,7 @@ export function chapterRegistry(store, { flat = false } = {}) {
 export function sourceRow(store, e) {
   const src = store.source(e.sid) || {};
   const facts = [...e.facts].map((id) => store.fact(id)).filter(Boolean);
-  const who = [src.publisher, src.title].filter(Boolean).join(' ');
+  const who = publisherTitle(src).filter(Boolean).join(' ');
   let period = src.period ? String(src.period) : '';
   if (!period) {
     const ds = [...new Set(facts.map((f) => fmtDate(f.as_of)).filter(Boolean))].sort();

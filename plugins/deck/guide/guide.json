@@ -1,9 +1,9 @@
 {
   "title": "작업 화면 사용법",
   "size": "16x9",
-  "version": "v16",
-  "builtAt": "2026-12-11T10:41:20.872Z",
-  "studio": "b001accaf2d7",
+  "version": "v22",
+  "builtAt": "2026-12-12T13:26:42.831Z",
+  "studio": "2361e6e98ac1",
   "draft": false,
   "slides": [
     {
@@ -34,7 +34,7 @@
     {
       "no": 6,
       "id": "s07",
-      "title": "장 제목과 순서를 바로잡는 목차 확인"
+      "title": "그림 전에 흐름을 바로잡는 목차 확인"
     },
     {
       "no": 7,

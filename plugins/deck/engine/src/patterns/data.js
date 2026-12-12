@@ -46,9 +46,9 @@ export const chart = {
     '범주 12개 · 계열 4개 이하(DV-06)',
     'progress: 목표 계열이 있을 때. 없으면 bar-h · cards(DV-15)',
     'line: 계열 하나면 점 7개 이상(6개 이하는 bar) · 점 2개뿐이면 slope(항목 여럿) 또는 bar · cards(지표 하나) · doughnut: 조각 2–3개 — 어긋나면 빌드 주의(DV-15)',
-    'highlight: 제목이 말하는 값(범주 또는 계열 이름) · 주인공 카드가 다른 값이면 none(강조 없음, DS-01)',
+    'highlight: 제목이 말하는 값(범주 또는 계열 이름) · 주인공 카드가 다른 값이면 none(강조 없음, DS-01) · 폭포만 같은 방향 막대 여러 개를 배열로([인건비, 폐기])',
     `${NOTE_BUDGET}, 문단마다 3줄 이내(4단 폭)`,
-    'series[].fact 또는 footnotes로 출처 연결(DV-09)',
+    'series[].fact 또는 footnotes로 출처 연결(DV-09) · 막대 하나를 여러 계열로 쌓은 구성(계열마다 값 하나)은 chart.fact 하나로 — 계열 차례 = 사실 목록 차례',
     'aside: 선택 1–3개 { value, unit, label, desc } — 오른쪽 4단 숫자 카드(차트에서 끌어낸 핵심 값). note는 그 아래',
   ],
   schema: {
@@ -68,7 +68,8 @@ export const chart = {
               properties: { name: { type: 'string' }, values: { type: 'array', items: { type: 'number' } }, fact: { type: 'string' }, axis: { enum: ['primary', 'secondary'] }, kind: { enum: ['bar', 'line'] }, format: { type: 'string' } },
             },
           },
-          highlight: { type: ['string', 'number'] },
+          fact: { type: 'string' }, // 계열마다 값이 하나인 구성 차트: 계열 차례 = 사실 목록 차례(계열 fact가 우선)
+          highlight: { anyOf: [{ type: ['string', 'number'] }, { type: 'array', minItems: 1, items: { type: ['string', 'number'] } }] }, // 배열 = 폭포 차트의 같은 방향 막대 묶음(DV-02 예외)
           format: { type: 'string' },
           labels: { type: 'boolean' },
           max: { type: 'number', exclusiveMinimum: 0 },
@@ -127,8 +128,8 @@ export const chart = {
       });
       if (lx > box.x + box.w + 0.5) ctx.issue('warn', `${s.id}.legend`, '범례가 차트 폭을 넘습니다 — 계열 이름을 줄이세요', 'DV-03');
     };
-    // 범례가 없는 유형: 도넛(이름에 비중) · 폭포 · 산점 · 버블(점 이름 직접 라벨) · 도형 차트(직접 라벨)
-    const noLegend = shape || ['doughnut', 'waterfall', 'scatter', 'bubble'].includes(s.chart.type);
+    // 범례가 없는 유형: 도넛(이름에 비중) · 폭포 · 산점 · 버블(점 이름 직접 라벨) · 선(끝에 계열 이름 — backlog #10) · 도형 차트(직접 라벨)
+    const noLegend = shape || ['doughnut', 'waterfall', 'scatter', 'bubble', 'line'].includes(s.chart.type);
     const headRow = !!s.chart.unit || (!noLegend && s.chart.series.length > 1);
     const headH = headRow ? cap.lineSpacing + 8 : 0;
     for (const x of cf) if (x.fact) ctx.foot.use(x.fact);
@@ -137,6 +138,10 @@ export const chart = {
     const names = shape ? plotNames(s.chart) : [...s.chart.categories, ...s.chart.series.map((x) => x.name)];
     const miss = missingGlyphs([...names, ...signs].join(' '), labelPs);
     if (miss.length) ctx.issue('error', `${s.id}.chart`, `차트 라벨에 글꼴에 없는 글자 ${miss.join(' ')}`, 'AT-22');
+    if (shape && Array.isArray(s.chart.highlight)) {
+      ctx.issue('error', `${s.id}.chart`, 'highlight 여러 개는 폭포 차트(waterfall)에서만 받습니다 — 같은 방향 막대 묶음(DV-02)', 'DV-02');
+      return els;
+    }
     if (shape) {
       // 도형 차트(DV-14): 머리 줄 아래 영역에 네이티브 도형으로 — 값 검사는 plots.js
       els.push(...drawPlot(ctx, s, { x: box.x, y: y + headH, w: box.w, h: a.bottom - (y + headH) }));

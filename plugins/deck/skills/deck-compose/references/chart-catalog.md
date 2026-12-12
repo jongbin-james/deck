@@ -40,7 +40,7 @@
 | swot | 안의 강점 · 약점, 밖의 기회 · 위협 | 비는 칸이 있음 → compare · cards |
 | timeline | 시간 위에 놓인다 | 날짜 없는 차례 → flow · 시점마다 숫자가 요점 → line · bar · 일정 7개 초과 → 분기로 묶음 |
 | merge | 여러 곳이 하나로 모인다 | 출발이 하나 → flow · 하나가 여럿으로 → hierarchy · 갈래마다 양이 요점 → sankey |
-| compare | 앞뒤 · 두 안을 견준다 | 값이 「가능 · 불가」 같은 낱말뿐 → panels(cards) · table · 지표 하나 → cards · 항목 여럿의 두 시점 → slope · 칸 4개 이상이나 지표 6개 이상 → table |
+| compare | 앞뒤 · 두 안을 견준다 | 값이 「가능 · 불가」뿐 → table · 지표 하나 → cards · 항목 여럿의 두 시점 → slope · 칸 4개 이상이나 지표 6개 이상 → table |
 | cards | 같은 층위 항목이 나란하다 | 항목 5개 이상 → table · 순서나 인과 → flow · steps · 크기를 견줌 → bar |
 | panels | 한 주장에 근거가 2–6가지 | 하나가 주인공이고 나머지는 덧붙임 → 그 패턴 + aside · kpis · 칸 6개 초과 → 장을 나눔 |
 | gantt | 기간 막대가 겹치는 일정 | 날짜 점만 있거나 일정 3개 이하 → timeline · 행 14개 초과 → 묶거나 나눔 |

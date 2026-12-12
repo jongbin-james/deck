@@ -7,6 +7,7 @@ import { loadFont } from '../fonts.js';
 import { iconPaths } from '../icons.js';
 import { toRuns } from '../text.js';
 import { drawChart } from './charts.js';
+import { storedView } from '../images.js';
 
 const n2 = (v) => String(Math.round(v * 100) / 100);
 const attr = (s) => String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
@@ -189,10 +190,12 @@ function drawArc(cv, el) {
 
 const MIME = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.svg': 'image/svg+xml', '.webp': 'image/webp' };
 function drawImage(cv, el) {
-  const c = el.crop || { l: 0, r: 0, t: 0, b: 0 };
-  const [fw, fh] = [el.w / (1 - c.l - c.r), el.h / (1 - c.t - c.b)];
+  const v = storedView(el); // 회전 정보가 있는 사진: 저장 모양의 틀을 가운데 기준으로 돌린다(PPTX와 같게)
+  const c = v.crop || { l: 0, r: 0, t: 0, b: 0 };
+  const [fw, fh] = [v.w / (1 - c.l - c.r), v.h / (1 - c.t - c.b)];
   const data = `data:${MIME[path.extname(el.path).toLowerCase()] || 'image/png'};base64,${fs.readFileSync(el.path).toString('base64')}`;
-  cv.push(`<svg x="${n2(el.x)}" y="${n2(el.y)}" width="${n2(el.w)}" height="${n2(el.h)}" viewBox="${n2(fw * c.l)} ${n2(fh * c.t)} ${n2(el.w)} ${n2(el.h)}"><image href="${attr(data)}" width="${n2(fw)}" height="${n2(fh)}" preserveAspectRatio="none"/></svg>`);
+  const svg = `<svg x="${n2(v.x)}" y="${n2(v.y)}" width="${n2(v.w)}" height="${n2(v.h)}" viewBox="${n2(fw * c.l)} ${n2(fh * c.t)} ${n2(v.w)} ${n2(v.h)}"><image href="${attr(data)}" width="${n2(fw)}" height="${n2(fh)}" preserveAspectRatio="none"/></svg>`;
+  cv.push(v.rotate ? `<g transform="rotate(${v.rotate} ${n2(el.x + el.w / 2)} ${n2(el.y + el.h / 2)})">${svg}</g>` : svg);
 }
 
 // ── 표 ────────────────────────────────────────────────

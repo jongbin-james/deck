@@ -4,7 +4,7 @@
 //
 // - PostToolUse(Skill): 앞머리에 effort가 있는 스킬을 부른 직후 「effort-<값> 스킬을 이어 부르라」를 맥락에 넣는다.
 //   스킬 effort는 실행 중에 바꿀 수 없어서, 마지막에 부른 스킬의 effort가 이기는 동작을 쓴다(library/tech-notes.md 「작업 화면 훅」).
-// - PreToolUse(Agent) --plugin: effort 없이 띄운 실행자에 「실행자 앞머리 effort − 깊이」를 채운다(배포판 — 개발용은 deck effort 값을 넘긴다).
+// - PreToolUse(Agent): effort 없이 띄운 실행자에 「실행자 앞머리 effort − 깊이」를 채운다(개발용 · 배포판 같음). --plugin은 스킬 이름 앞 deck: 접두만 바꾼다.
 // Node 표준 모듈만. 덱을 모르면 손을 뗀다.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -49,7 +49,7 @@ if (d) {
       if (to !== from) out({ additionalContext: `[작업 깊이] 이 덱(${path.basename(deck)})은 작업 깊이 「${LABEL[depth]}」입니다. 지금 바로 Skill 「${skill}」을 부른 뒤 ${name} 절차를 이어 가세요(추론 깊이 ${from} → ${to}).` });
     }
   }
-  if (PLUGIN && payload.hook_event_name === 'PreToolUse' && payload.tool_name === 'Agent') {
+  if (payload.hook_event_name === 'PreToolUse' && payload.tool_name === 'Agent') {
     const ti = payload.tool_input || {};
     const name = bare(ti.subagent_type);
     const base = name && !ti.effort ? field(first(path.join(HERE, 'agents', `${name}.md`), path.join(HERE, '.claude', 'agents', `${name}.md`), path.join(ROOT, '.claude', 'agents', `${name}.md`)), 'effort') : '';

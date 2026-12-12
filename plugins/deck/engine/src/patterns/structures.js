@@ -24,7 +24,8 @@ const insetOf = (ctx, ic) => {
 };
 
 function nodeParas(ctx, it, hi) {
-  const p = [{ text: it.label, role: 'body', weight: strong(ctx), color: hi ? 'on-accent' : 'ink' }];
+  // 이름 굵기는 카드 이름과 같은 card.label-weight — 흰 면 + 이름 + 설명이 같은 부품으로 읽히게(DS-33, backlog #74)
+  const p = [{ text: it.label, role: 'body', weight: ctx.tokens.fm.card['label-weight'], color: hi ? 'on-accent' : 'ink' }];
   if (it.desc) p.push({ text: it.desc, role: 'caption', gapBefore: 4, color: hi ? 'on-accent' : 'ink-2' });
   return p;
 }
@@ -60,6 +61,7 @@ const hierNodes = (h) => (h && h.root ? [h.root, ...(h.children || []).flatMap((
 export const hierarchy = {
   name: 'hierarchy',
   chrome: true,
+  nodeDesc: 'caption', // 노드 설명 크기 — 아래 받침 줄(points) 설명도 같게(DS-10, backlog #52)
   summary: '위계(조직도 · 분해 트리): 맨 위 하나에서 아래로 갈라진다. 강조 노드 하나(+ 오른쪽 메모 선택)',
   budget: ['노드 7개 이하(맨 위 포함, DV-10) · 3단까지', 'children: 2–6개 · 그 아래 children: 1–4개', 'label: 10자 안팎 · desc: 2줄 이내', 'highlight: 강조할 노드의 label', 'icon: 선택 — 쓰면 모든 노드에, 노드마다 다르게(DV-13)', `${NOTE_BUDGET}(오른쪽)`],
   schema: {
@@ -148,6 +150,7 @@ export const hierarchy = {
 export const hub = {
   name: 'hub',
   chrome: true,
+  nodeDesc: 'caption', // 노드 설명 크기 — 아래 받침 줄(points) 설명도 같게(DS-10, backlog #52)
   summary: '허브: 가운데 하나를 둘레 항목이 둘러싼다(플랫폼 · 생태계 · 이해관계자). 강조는 가운데(기본) 또는 둘레 하나',
   budget: ['items: 3–6개(가운데 포함 노드 7개 이하, DV-10)', 'center · label: 10자 안팎 · desc: 2줄 이내', 'highlight: 비우면 가운데, 번호(0부터)면 그 둘레 항목', 'icon: 선택, 둘레 항목에 — 쓰면 모두에, 항목마다 다르게(DV-13)', `${NOTE_BUDGET}(오른쪽)`],
   schema: {
@@ -326,6 +329,7 @@ export const stack = {
 export const steps = {
   name: 'steps',
   chrome: true,
+  nodeDesc: 'caption', // 노드 설명 크기 — 아래 받침 줄(points) 설명도 같게(DS-10, backlog #52)
   summary: '계단: 단계를 밟아 올라간다(성숙도 · 성장 단계). 왼쪽 아래 → 오른쪽 위, 강조 단계는 제목이 짚을 때 하나',
   budget: ['items: 3–5개, 낮은 단계 → 높은 단계', 'label: 10자 안팎 · desc: 3줄 이내', 'highlight: 강조 단계 번호(0부터) — 제목이 짚는 목표 단계가 있을 때만(DS-01)', 'icon: 선택 — 쓰면 모든 단계에, 단계마다 다르게(DV-13)'],
   schema: {
@@ -354,9 +358,15 @@ export const steps = {
     const rise = Math.max(0, (a.h - h0) / (n - 1));
     if (rise < tokens.style('body').lineSpacing) ctx.issue('warn', id, `단마다 ${rise.toFixed(0)}pt만 오릅니다 — 설명을 줄여 계단이 보이게 합니다`, 'DS-12');
     const els = [];
+    const D = tokens.fm.diagram;
+    const r = tokens.fm.radius.node;
+    // 디딤판(글 칸)만 노드 면으로, 오른 높이는 아래에 옅은 면으로 — 바닥까지 칠한 면이 글보다 훨씬 커 빈 덩어리로 보이던 것(backlog #73)
     sp.items.forEach((it, i) => {
-      const h = h0 + rise * i;
-      els.push(...node(ctx, `${s.id}.step${i + 1}`, `${s.id}.icon${i + 1}`, { x: a.x + i * (w + g), y: a.y + a.h - h, w, h }, it, sp.highlight === i, ic));
+      const x = a.x + i * (w + g);
+      const y = a.y + a.h - h0 - rise * i;
+      const hi = sp.highlight === i;
+      if (rise * i > 0.5) els.push({ kind: 'rect', id: `${s.id}.riser${i + 1}`, x, y: y + h0 - r, w, h: rise * i + r, fill: hi ? D['riser-highlight'] : D['riser-fill'], radius: r });
+      els.push(...node(ctx, `${s.id}.step${i + 1}`, `${s.id}.icon${i + 1}`, { x, y, w, h: h0 }, it, hi, ic));
     });
     return els;
   },

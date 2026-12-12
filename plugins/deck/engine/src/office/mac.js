@@ -4,7 +4,7 @@
 // PowerPoint는 샌드박스 앱이라 임의 경로에 저장하면 권한 대화상자가 뜨거나 실패한다.
 // 그래서 기본은 PowerPoint 컨테이너 폴더에 복사해 처리한 뒤 결과를 꺼내 온다(staging: 'container').
 // 시간 초과 시 osascript만 끝낸다. PowerPoint는 절대 강제 종료하지 않는다(사용자 문서 보호).
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -36,9 +36,21 @@ export function runOsascript(args, timeoutMs = 180000) {
 
 const num = (s) => Number(String(s).replace(',', '.'));
 
+/** 마지막으로 잠에서 깬 시각(ms) — `sysctl -n kern.waketime` 「{ sec = 1797029443, usec = … } …」. 못 읽으면 0 */
+export function lastWake(read = () => spawnSync('sysctl', ['-n', 'kern.waketime'], { encoding: 'utf8' }).stdout || '') {
+  const m = String(read()).match(/sec\s*=\s*(\d+)/);
+  return m ? Number(m[1]) * 1000 : 0;
+}
+
+/** since(ms) 뒤에 깨어났으면 그 시각, 아니면 0. Node 타이머 · hrtime은 잠든 시간도 세므로 벽시계로는 못 가른다 */
+export function wokeSince(since, read) {
+  const w = lastWake(read);
+  return w > since ? w : 0;
+}
+
 /** session.applescript 출력 → { openBefore, slideCount, shapes: [{ slide, name, lines, height, width, top, left }] } */
 export function parseSessionOutput(text) {
-  const result = { openBefore: null, slideCount: null, shapes: [] };
+  const result = { openBefore: null, slideCount: null, shapes: [], cells: [] };
   let cur = null;
   for (const raw of text.split(/\n/)) {
     const line = raw.replace(/\r$/, '');
@@ -50,6 +62,11 @@ export function parseSessionOutput(text) {
       const [, slide, name, n, h, w, top, left] = line.split('\t');
       cur = { slide: num(slide), name, lineCount: num(n), height: num(h), width: num(w), top: num(top), left: num(left), lines: [] };
       result.shapes.push(cur);
+    } else if (line.startsWith('C\t')) {
+      // 표 칸 — row · col은 1부터(머리 행 = 1)
+      const [, slide, name, row, col, n, h] = line.split('\t');
+      cur = { slide: num(slide), name, row: num(row), col: num(col), lineCount: num(n), height: num(h), lines: [] };
+      result.cells.push(cur);
     } else if (line.startsWith('L\t') && cur) {
       cur.lines.push(line.slice(2));
     } else if (cur && cur.lines.length && line !== '') {
@@ -114,7 +131,12 @@ export async function powerpointSession(opts) {
   const r = await runOsascript([inPath, pdfOut, rtOut, query ? '1' : '0', base], timeoutMs);
   const res = { ok: false, ms: r.ms, staging };
   if (r.timedOut) {
-    res.error = `PowerPoint가 ${Math.round(timeoutMs / 1000)}초 안에 끝내지 못했습니다. 복구·권한 대화상자가 떠 있는지 확인하세요(PowerPoint는 강제 종료하지 않았습니다).`;
+    // 노트북 덮개를 닫아 잠든 시간도 타이머가 센다 — 세션 도중에 깨어났으면 PowerPoint 탓이 아니다(backlog #91)
+    const woke = wokeSince(Date.now() - r.ms, opts.waketime);
+    res.error = woke
+      ? `작업 중에 컴퓨터가 잠들었다 깨어나(${new Date(woke).toLocaleTimeString('ko-KR')}) PowerPoint 세션이 시간을 넘겼습니다. 다시 실행하면 됩니다(PowerPoint는 강제 종료하지 않았습니다).`
+      : `PowerPoint가 ${Math.round(timeoutMs / 1000)}초 안에 끝내지 못했습니다. 복구·권한 대화상자가 떠 있는지 확인하세요(PowerPoint는 강제 종료하지 않았습니다).`;
+    if (woke) res.slept = true;
   } else if (r.code !== 0) {
     res.error = `PowerPoint 세션 실패: ${r.stderr || `exit ${r.code}`}`;
   } else {

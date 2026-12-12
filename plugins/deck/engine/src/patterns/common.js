@@ -80,6 +80,25 @@ export function header(ctx, s) {
   return { els, bottom };
 }
 
+/** 머리 아래 끝(pt) — header()와 같은 계산. 주의 · 출처 번호는 남기지 않는다(덱 단위 머리 모드 판정용) */
+export function headBottom(ctx, s) {
+  return header({ ...ctx, issue: () => {}, foot: { ref: () => '', use: () => {} } }, s).bottom;
+}
+
+/**
+ * 덱 단위 머리 모드(DS-30 — 한 덱 안의 본문 시작선은 하나, backlog #27 · #36): 모든 본문 장의 머리 아래 끝이
+ * 「기준 머리(2줄 제목 + 1줄 부제) − grid.content-lift」 안에 들면 본문 시작선을 content-lift만큼 올린다 —
+ * 올린 뒤에도 머리 ↔ 본문 간격은 기준 머리가 원래 시작선에서 갖는 간격 이상이다. 한 장이라도 머리가 길면 그대로(장마다 다르게 하지 않는다).
+ * deck.head: fixed면 끈다. 반환: 이 덱의 본문 시작선
+ */
+export function deckContentTop(ctx, slides) {
+  const { grid, tokens } = ctx;
+  if (!grid.contentLift || ctx.deck?.head === 'fixed' || !slides.length) return grid.contentTop;
+  const ref = grid.titleY + 2 * tokens.style('title').lineSpacing + grid.leadGap + tokens.style('body').lineSpacing;
+  const max = Math.max(...slides.map((s) => headBottom(ctx, s)));
+  return max <= ref - grid.contentLift ? grid.contentTop - grid.contentLift : grid.contentTop;
+}
+
 /** 글 문단 한도(DS-42) — 린트와 패턴 예산 문구가 같은 값을 쓴다. 스키마 상한 3은 새 체계 전 덱이 빌드되게 둔 값(넘으면 린트 주의) */
 export const NOTE_MAX = 2;
 export const NOTE_BUDGET = `note: 1–${NOTE_MAX}문단`;

@@ -2,10 +2,13 @@
 import fs from 'node:fs';
 import * as yaml from 'js-yaml';
 import Ajv2019 from 'ajv/dist/2019.js';
-import { LOOKS } from './tokens.js';
+import { LOOKS, SIZES } from './tokens.js';
+import { briefChoices } from './intake.js';
 import { PATTERNS, COMMON_FIELDS } from './patterns/index.js';
 
 export function deckSchema() {
+  // 모르는 칸은 패턴마다 then 안에서 additionalProperties로 막는다(공통 칸 + 그 패턴 칸).
+  // unevaluatedProperties는 ajv가 장 사이에 평가 결과를 흘려 앞 장 패턴의 칸을 뒤 장에서 통과시켰다(backlog #93)
   const slide = {
     type: 'object',
     required: ['id', 'pattern'],
@@ -14,10 +17,10 @@ export function deckSchema() {
       if: { properties: { pattern: { const: p.name } }, required: ['pattern'] },
       then: {
         required: [...(p.auto ? [] : ['title']), ...(p.schema.required || [])],
-        properties: { ...(p.schema.properties || {}) },
+        properties: { ...COMMON_FIELDS, ...(p.schema.properties || {}) },
+        additionalProperties: false,
       },
     })),
-    unevaluatedProperties: false,
   };
   return {
     type: 'object',
@@ -31,7 +34,7 @@ export function deckSchema() {
         properties: {
           title: { type: 'string' },
           type: { type: 'string' },
-          mode: { enum: ['present', 'read'] },
+          mode: { enum: briefChoices('mode') },
           accent: { type: 'string', pattern: '^#?[0-9A-Fa-f]{6}$' },
           accentSoft: { type: 'string', pattern: '^#?[0-9A-Fa-f]{6}$' },
           look: { enum: LOOKS }, // 모습(design/looks) — 브리프 look을 따른다. 비우면 base
@@ -40,8 +43,9 @@ export function deckSchema() {
           author: { type: 'string' },
           language: { type: 'string' },
           density: { enum: ['standard', 'dense'] },
-          size: { enum: ['16x9', '4x3', 'a4'] }, // 슬라이드 크기(design/base.yaml sizes) — 브리프 size를 따른다 // dense = 조밀 읽기형(DESIGN.md §4.2) — read 모드에서만
-          citations: { enum: ['footer', 'chapter', 'none'] }, // chapter = 「챕터-순번」 위첨자 + 출처 표 · footer = 장 아래 출처 줄 · none = 화면에 표기 안 함(사실 연결은 그대로 검사)
+          head: { enum: ['auto', 'fixed'] }, // 본문 시작선 — auto(기본) = 본문 장 머리가 모두 짧으면 grid.content-lift만큼 올림, fixed = 늘 같은 자리(DS-30)
+          size: { enum: SIZES }, // 슬라이드 크기(design/base.yaml sizes) — 브리프 size를 따른다 // dense = 조밀 읽기형(DESIGN.md §4.2) — read 모드에서만
+          citations: { enum: briefChoices('citations') }, // chapter = 「챕터-순번」 위첨자 + 출처 표 · footer = 장 아래 출처 줄 · none = 화면에 표기 안 함(사실 연결은 그대로 검사)
           logo: { type: 'string' }, // 표지 · 맺음 장 로고(DS-37) — 브리프 brand.logo 경로
           'logo-dark': { type: 'string' }, // 어두운 맺음 · 간지 장용 밝은 로고(선택)
           titles: { enum: ['phrase', 'sentence'] }, // 제목 체계(CP-01) — 비우면 phrase(핵심구 제목 + 주장 부제). sentence = 새 체계 전 덱(주장 문장 제목)

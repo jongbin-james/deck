@@ -42,7 +42,7 @@ effort: high
 ## 3. 반영 — 바뀐 것만
 
 - copy · design: deck.yaml의 해당 장만(`deck:slide-composer` 수정 회차 또는 메인) → `deck render`(작업본) → 눈 검사
-- logic: storyline.md → 목차 재확인 → 시안부터
+- logic: 먼저 `deck-storyline` `references/flow.md` 「어색한 흐름 10가지」에서 원인을 고르고 줄거리 · 목표 · 잇기부터 고친다(제목만 바꾸지 않는다) → storyline.md → 목차 재확인 → 시안부터
 - fact: 그 사실만 다시 정리(리서치를 고른 덱이면 그 질문만 `deck:researcher`) → `facts merge` → 핵심 수치표 갱신 → 목차 재확인 → 시안부터
 - 받은 지적을 **모두** 반영한 뒤 `deck snapshot` 한 번 → 그 의견들을 닫고(「닫기」) → `AskUserQuestion` 「시안 확인」
 - 반영할 수 없거나 반영하면 다른 규칙과 부딪히면(예: 강조색 두 개) 이유와 대안을 말하고 사용자가 정하게 한다

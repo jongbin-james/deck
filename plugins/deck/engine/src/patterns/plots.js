@@ -8,7 +8,7 @@ import { hierarchy, treemap, treemapSquarify } from 'd3-hierarchy';
 import { sankey as d3Sankey, sankeyJustify } from 'd3-sankey';
 import { text } from './common.js';
 import { lineWidth } from '../text.js';
-import { autoFormat, formatValue, indexOf, niceScale } from '../charts.js';
+import { autoFormat, formatValue, indexOf, niceScale, spread } from '../charts.js';
 
 const r2 = (v) => Math.round(v * 100) / 100;
 
@@ -33,19 +33,6 @@ function nameColumn(ctx, names, hi, maxW) {
   const strong = ctx.tokens.fm.weights.strong;
   const w = Math.max(...names.map((n, i) => width(ctx, 'caption', n, i === hi ? strong : undefined)));
   return Math.min(maxW, w + 16);
-}
-
-/** 라벨 세로 겹침 풀기: 원하는 가운데 y를 gap 이상 벌리고 [lo, hi] 안으로 */
-function spread(items, gap, lo, hi) {
-  const s = items.map((o) => ({ ...o })).sort((a, b) => a.y - b.y);
-  for (let k = 1; k < s.length; k++) if (s[k].y - s[k - 1].y < gap) s[k].y = s[k - 1].y + gap;
-  const over = s.length ? s[s.length - 1].y - hi : 0;
-  if (over > 0) {
-    s[s.length - 1].y -= over;
-    for (let k = s.length - 2; k >= 0; k--) if (s[k + 1].y - s[k].y < gap) s[k].y = s[k + 1].y - gap;
-  }
-  if (s.length && s[0].y < lo - 0.5) return null; // 다 들어가지 않음
-  return new Map(s.map((o) => [o.i, o.y]));
 }
 
 /** 값 묶음 검사: 개수 · 숫자 · 양수 */
@@ -163,17 +150,20 @@ function progress(ctx, s, box, id) {
   const pad = pt.labelPad;
   const nameW = nameColumn(ctx, cats, hi, box.w * 0.28);
   const tLabels = tgt ? tgt.map((v) => `${series[1].name} ${formatValue(v, fmt)}`) : [];
-  const tW = tgt ? Math.max(...tLabels.map((t) => width(ctx, 'caption', t))) + 2 * pad : 0;
+  const tickOver = tokens.fm.stroke.data * 2;
+  // 목표 라벨은 그 줄 눈금 바로 위(backlog #48) — 오른쪽 끝 열에 두면 막대 끝(max) 값처럼 읽힌다. 줄 사이는 라벨 한 줄이 들어가게 벌린다
+  const labelH = tgt ? tokens.style('caption').lineSpacing + tickOver : 0;
   const x0 = box.x + nameW;
-  const W = box.w - nameW - tW;
+  const W = box.w - nameW;
   const trackH = pt.band;
-  const gap = Math.min(trackH * 2, Math.max(trackH * 0.75, (box.h - n * trackH) / n));
-  const used = n * trackH + (n - 1) * gap;
-  const top = box.y + (box.h - used) / 2;
+  const minGap = Math.max(trackH * 0.75, labelH + pad / 2);
+  const gap = Math.max(minGap, Math.min(trackH * 2, (box.h - labelH - n * trackH) / n));
+  const used = labelH + n * trackH + (n - 1) * gap;
+  const top = box.y + labelH + (box.h - used) / 2;
   // 견줄 목표가 없고 항목도 적으면 얇은 막대 한두 줄만 자리에 떠 있다 — 유형 고르기 표대로 막대나 큰 숫자로
   if (!tgt && used < box.h / 2) ctx.issue('warn', id, `목표 계열이 없는 진척 막대 ${n}개 — 얇은 막대만 떠 보입니다. 막대(bar-h)나 큰 숫자 카드(cards)로(DV-15)`, 'DV-15');
+  if (used > box.h + 0.5) ctx.issue('warn', id, `진척 막대 ${n}줄과 목표 라벨이 자리(${Math.round(box.h)}pt)보다 깁니다 — 줄을 줄이거나 칸을 키우세요`, 'DV-06');
   const X = (v) => x0 + (W * v) / max;
-  const tickOver = tokens.fm.stroke.data * 2;
   cats.forEach((cat, i) => {
     const isHi = i === hi;
     const y = top + i * (trackH + gap);
@@ -207,7 +197,11 @@ function progress(ctx, s, box, id) {
     }
     if (!fitsIn && !fitsOut) ctx.issue('warn', `${id}.value${i + 1}`, '실적 값 라벨 자리가 좁습니다 — 이름을 줄이거나 max를 키우세요', 'DV-03');
     els.push(label(ctx, `${id}.value${i + 1}`, 'body', lx, cy, vw, vt, { color: inside && isHi ? 'on-accent' : 'ink', weight: isHi ? strong : undefined, nowrap: true }));
-    if (tgt) els.push(label(ctx, `${id}.tlabel${i + 1}`, 'caption', x0 + W + pad, cy, tW - pad, tLabels[i], { align: 'right', nowrap: true }));
+    if (tgt) {
+      const tw = width(ctx, 'caption', tLabels[i]) + pad / 2;
+      const lx = Math.max(x0, Math.min(x0 + W - tw, tx - tw / 2));
+      els.push(label(ctx, `${id}.tlabel${i + 1}`, 'caption', lx, y - tickOver - (labelH - tickOver) / 2, tw, tLabels[i], { align: 'center', nowrap: true }));
+    }
   });
   return els;
 }

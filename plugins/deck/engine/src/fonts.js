@@ -121,28 +121,6 @@ export function loadFont(postscriptName) {
   return font;
 }
 
-/**
- * 패밀리 정의에서 굵기 항목을 꺼낸다.
- * family = { label, weights: { 400: { ooxml, ps }, 500: {...}, 600: {...} } }
- */
-export function weightEntry(family, weight) {
-  const w = family?.weights?.[weight] ?? family?.weights?.[String(weight)];
-  if (!w) {
-    const have = Object.keys(family?.weights || {}).join(', ');
-    throw new Error(`서체 '${family?.label}'에 굵기 ${weight}가 없습니다 (있는 굵기: ${have}).`);
-  }
-  return w;
-}
-
-/** 토큰의 fonts 절에서 역할(text·display)에 해당하는 패밀리 정의를 고른다. */
-export function familyFor(tokens, role, override) {
-  const fonts = tokens.fonts;
-  const id = override || fonts[role];
-  const fam = fonts.families[id];
-  if (!fam) throw new Error(`fonts.families에 '${id}'가 없습니다 (역할: ${role}).`);
-  return { id, ...fam };
-}
-
 // ── 이름으로 찾는 제목 서체(회사 PPTX · 브리프 display_font) ──
 const base = (name) => name.replace(/\s*(?:thin|extra ?light|ultra ?light|light|regular|medium|demi ?bold|semi ?bold|bold|extra ?bold|heavy|black|\d{3})$/i, '').trim();
 const BARRED = /^(sf ?pro|apple sd gothic)/i; // DS-25 — 다른 PC에서 바뀌거나 라이선스가 막힌 서체

@@ -4,6 +4,7 @@ import { inch } from './grid.js';
 import { toRuns } from './text.js';
 import { chartArgs } from './charts.js';
 import { iconPoints, pathPoints } from './icons.js';
+import { storedView } from './images.js';
 
 // pptxgenjs는 문서 속성(제목·회사)을 이스케이프하지 않는다 → 직접 이스케이프
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -191,15 +192,18 @@ export function renderElements(pptx, slide, els, ctx) {
       case 'image': {
         // 비율은 images.js가 정한다: crop이 없으면 상자 = 그림 비율(늘이지 않음), crop이 있으면(cover) 그림 전체 크기로 놓고 창만 남긴다.
         // pptxgenjs sizing은 요소 크기를 그림 크기로 착각하므로 crop만, 그것도 전체 크기를 w·h로 줘서 쓴다(tech-notes)
-        if (el.crop) {
-          const fw = el.w / (1 - el.crop.l - el.crop.r);
-          const fh = el.h / (1 - el.crop.t - el.crop.b);
+        // 회전 정보가 있는 사진은 저장 모양의 틀을 돌려 놓는다(images.js storedView — PowerPoint는 EXIF 회전을 무시한다)
+        const v = storedView(el);
+        const rot = v.rotate ? { rotate: v.rotate } : {};
+        if (v.crop) {
+          const fw = v.w / (1 - v.crop.l - v.crop.r);
+          const fh = v.h / (1 - v.crop.t - v.crop.b);
           slide.addImage({
-            path: el.path, x: inch(el.x), y: inch(el.y), w: inch(fw), h: inch(fh), objectName: el.id,
-            sizing: { type: 'crop', x: inch(fw * el.crop.l), y: inch(fh * el.crop.t), w: inch(el.w), h: inch(el.h) },
+            path: el.path, x: inch(v.x), y: inch(v.y), w: inch(fw), h: inch(fh), objectName: el.id, ...rot,
+            sizing: { type: 'crop', x: inch(fw * v.crop.l), y: inch(fh * v.crop.t), w: inch(v.w), h: inch(v.h) },
           });
         } else {
-          slide.addImage({ path: el.path, x: inch(el.x), y: inch(el.y), w: inch(el.w), h: inch(el.h), objectName: el.id });
+          slide.addImage({ path: el.path, x: inch(v.x), y: inch(v.y), w: inch(v.w), h: inch(v.h), objectName: el.id, ...rot });
         }
         break;
       }

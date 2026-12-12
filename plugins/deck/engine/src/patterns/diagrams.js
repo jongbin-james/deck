@@ -114,6 +114,7 @@ export const matrix = {
 export const cycle = {
   name: 'cycle',
   chrome: true,
+  nodeDesc: 'caption', // 노드 설명 크기 — 아래 받침 줄(points) 설명도 같게(DS-10, backlog #52)
   summary: '순환(플라이휠): 원 위의 단계가 화살표로 돈다. 강조 단계는 제목이 짚을 때 하나(+ 가운데 이름 선택)',
   budget: ['steps: 3–6개(노드 7개 이하, DV-10)', 'label: 8자 안팎 · desc: 2줄 이내', 'icon: 선택, Lucide 이름 — 쓰면 모든 단계에, 단계마다 다르게(DV-13)', 'center: 선택, 한 단어'],
   schema: {
@@ -139,10 +140,13 @@ export const cycle = {
     const region = s.note ? { ...grid.span(0, 8), y: a.y, h: a.h } : { x: a.x, w: a.w, y: a.y, h: a.h };
     const cx = region.x + region.w / 2;
     const sw = tokens.fm.stroke.rule;
-    const dot = 10;
-    const dotHi = 14;
-    const off = 16;
-    const angleOf = (i) => (270 + (i * 360) / n) % 360; // 0° = 3시, 시계 방향
+    const { base: dot, highlight: dotHi } = tokens.fm.diagram.dot;
+    const CY = tokens.fm.diagram.cycle;
+    const off = CY.gap;
+    const edge = off + 12; // 라벨 바깥 여유(점 → 라벨 간격 + 영역 끝까지)
+    // 0° = 3시, 시계 방향. 짝수 단계는 180/n만큼 돌려 12시 · 6시에 점을 두지 않는다 — 위아래 라벨이 빠져 반지름을 키울 수 있다(backlog #11)
+    const start = 270 + (n % 2 === 0 ? 180 / n : 0);
+    const angleOf = (i) => (start + (i * 360) / n) % 360;
     const parasOf = (st) => {
       const p = [{ text: st.label, role: 'body', weight: tokens.fm.weights.strong }];
       if (st.desc) p.push({ text: st.desc, role: 'caption', gapBefore: 2 });
@@ -150,7 +154,7 @@ export const cycle = {
     };
     // 반지름 R에서 라벨 상자 배치(세로는 원 중심 기준 상대값). 위·아래 라벨 높이까지 본문 영역에 들어가야 한다(DS-30 · DS-12)
     const place = (R) => {
-      const labelW = Math.min(200, region.w / 2 - R - 28);
+      const labelW = Math.min(CY['label-w'], region.w / 2 - R - edge);
       let top = -R - dotHi / 2;
       let bottom = R + dotHi / 2;
       const items = c.steps.map((st, i) => {
@@ -172,18 +176,21 @@ export const cycle = {
           align = 'center';
         }
         const h = iconBlock + layoutText(tokens, { role: 'body', paras: parasOf(st), w: labelW, balance: true }).height;
-        const y = Math.abs(cos) <= 0.2 ? (sin < 0 ? py - off - h : py + off) : py - h / 2;
+        // 12시 · 6시는 점 위 · 아래, 대각선은 원 바깥쪽으로(위쪽 점은 라벨 아래 끝을 점에, 아래쪽 점은 위 끝을 점에) — 가운데 맞춤이면 점에서 이어지는 호가 라벨을 지난다
+        const y = Math.abs(cos) <= 0.2 ? (sin < 0 ? py - off - h : py + off) : Math.abs(sin) > 0.35 ? (sin < 0 ? py + dotHi / 2 - h : py - dotHi / 2) : py - h / 2;
         top = Math.min(top, y);
         bottom = Math.max(bottom, y + h);
         return { box, align, y, px, py };
       });
       return { R, items, top, bottom };
     };
-    const R_MIN = 56;
-    let L = place(Math.min(region.h / 2 - 28, 118));
+    const R_MIN = CY['r-min'];
+    let L = place(Math.max(R_MIN, Math.min(region.h / 2 - edge, CY['r-max'], region.w / 2 - edge - CY['label-min'])));
     while (L.bottom - L.top > region.h && L.R > R_MIN) L = place(L.R - 2);
     if (L.bottom - L.top > region.h + 0.5) ctx.issue('error', `${s.id}.cycle`, `순환도가 본문 영역 높이를 넘습니다(${(L.bottom - L.top).toFixed(0)}pt > ${region.h.toFixed(0)}pt) — 설명을 줄이거나 단계를 줄입니다`, 'DS-12');
     const R = L.R;
+    const lw = L.items[0]?.box.w ?? 0;
+    if (lw < CY['label-min'] * 0.6) ctx.issue('warn', `${s.id}.cycle`, `순환도 자리가 좁아 단계 이름 칸이 ${Math.round(lw)}pt뿐입니다 — 칸을 넓히거나(span) 단계를 줄입니다`, 'DS-31');
     const cy = region.y + (region.h - (L.bottom - L.top)) / 2 - L.top; // 라벨까지 포함한 덩어리를 세로 가운데에
     const gapDeg = (Math.asin((dotHi / 2 + 8) / R) * 180) / Math.PI;
     for (let i = 0; i < n; i++) {
@@ -219,6 +226,7 @@ export const cycle = {
 export const flow = {
   name: 'flow',
   chrome: true,
+  nodeDesc: 'caption', // 노드 설명 크기 — 아래 받침 줄(points) 설명도 같게(DS-10, backlog #52)
   summary: '흐름: 차례로 일어나는 단계(왼→오). 강조 단계는 제목이 짚을 때 하나 — 차례 설명이면 비움(+ 아래 메모 선택)',
   budget: ['steps: 3–6개', 'label: 10자 안팎 · desc: 3줄 이내', 'icon: 선택, Lucide 이름 — 쓰면 모든 단계에, 단계마다 다르게(DV-13)', `${NOTE_BUDGET}(흐름 아래)`],
   schema: {
@@ -236,7 +244,8 @@ export const flow = {
     maxNodes(ctx, s, n, `${s.id}.flow`);
     const ic = stepIcons(ctx, f.steps, `${s.id}.flow`);
     const els = [];
-    const gap = 32;
+    const gap = tokens.fm.diagram['flow-gap'];
+    const base = tokens.fm.spacing.base;
     const w = (a.w - gap * (n - 1)) / n;
     const pad = tokens.diagram().nodePad;
     const inset = [pad, pad, pad, pad + (ic ? ic.size + ic.gap : 0)]; // [왼, 오, 아래, 위] — 아이콘은 노드 안 왼쪽 위
@@ -244,14 +253,15 @@ export const flow = {
     // 먼저 재고 가장 높은 단계에 높이를 맞춘다
     const probes = f.steps.map((st, i) => {
       const hi = f.highlight === i;
-      const paras = [{ text: st.label, role: 'body', weight: tokens.fm.weights.strong, color: hi ? 'on-accent' : 'ink' }];
+      const paras = [{ text: st.label, role: 'body', weight: tokens.fm.card['label-weight'], color: hi ? 'on-accent' : 'ink' }]; // 카드 이름과 같은 굵기(backlog #74)
       if (st.desc) paras.push({ text: st.desc, role: 'caption', gapBefore: 4, color: hi ? 'on-accent' : 'ink-2' });
       return { hi, paras };
     });
     const heights = probes.map((p, i) => text(ctx, `${s.id}.probe${i}`, 'body', { x: 0, y: 0, w }, p.paras, { inset }).h);
-    const h = Math.max(...heights, 96);
-    // 메모가 없으면 본문 영역 세로 가운데(간격 단위로 맞춤)
-    const top = s.note ? a.y : ctx.grid.snap(a.y + (a.h - h) / 2 - 16);
+    const h = Math.max(...heights, tokens.fm.diagram['flow-min']);
+    // 메모가 없으면 본문 영역 세로 가운데(간격 단위로 맞춤) — 홀로 있으면 광학 중심이라 4단위 위로, 아래 받침 줄(points · takeaway)이 있으면 둘 사이 가운데
+    const lift = s.points || s.takeaway ? 0 : 4 * base;
+    const top = s.note ? a.y : ctx.grid.snap(a.y + (a.h - h) / 2 - lift);
     probes.forEach((p, i) => {
       const x = a.x + i * (w + gap);
       els.push(text(ctx, `${s.id}.step${i + 1}`, 'body', { x, y: top, w, h }, p.paras, {
@@ -263,11 +273,11 @@ export const flow = {
       }
       if (i < n - 1) {
         const yMid = top + h / 2;
-        els.push({ kind: 'line', id: `${s.id}.arrow${i + 1}`, x1: x + w + 8, y1: yMid, x2: x + w + gap - 8, y2: yMid, color: tokens.fm.diagram.line, width: tokens.fm.stroke.rule, tail: 'triangle' });
+        els.push({ kind: 'line', id: `${s.id}.arrow${i + 1}`, x1: x + w + 2 * base, y1: yMid, x2: x + w + gap - 2 * base, y2: yMid, color: tokens.fm.diagram.line, width: tokens.fm.stroke.rule, tail: 'triangle' });
       }
     });
     if (s.note) {
-      const y = a.y + h + 32;
+      const y = a.y + h + tokens.card().sectionGap;
       els.push(text(ctx, `${s.id}.note`, 'body', { x: a.x, y, w: ctx.grid.span(0, 8).w, h: a.bottom - y }, s.note, { paraGap: ctx.tokens.card().listGap }));
     }
     return els;

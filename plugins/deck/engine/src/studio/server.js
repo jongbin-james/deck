@@ -380,8 +380,12 @@ export function startStudio({ project, decksDir = path.join(project, 'decks'), p
         if (!text || w.seen.has(key)) continue;
         if (w.seen.size > 3000) w.seen.clear();
         w.seen.add(key);
+        w.turnText = (w.turnText || 0) + 1;
         if (w.finals.delete(text)) continue; // 턴 끝에 먼저 받아 말풍선으로 둔 말
-        say(w, { role: w.replyNext ? 'claude' : 'progress', text });
+        const role = w.replyNext ? 'claude' : 'progress';
+        // 한글이 없는 진행 글(영어 혼잣말 · 경로만 든 글)은 비추지 않는다 — 배포판 사용자가 보는 자리(backlog #92). 말풍선은 그대로
+        if (role === 'progress' && !/[가-힣]/.test(text)) continue;
+        say(w, { role, text });
         w.replyNext = false;
         added = true;
       }
@@ -409,6 +413,10 @@ export function startStudio({ project, decksDir = path.join(project, 'decks'), p
   function finish(w, last) {
     tail(w);
     const text = String(last || '').trim();
+    // 턴이 끝났는데 기록 파일에서 Claude 글을 하나도 못 읽었다 — 기록 형식이 바뀐 신호. 서버 로그에 남겨 셀 수 있게(backlog #85:
+    // 그때 공식 MessageDisplay 훅으로 바꾼다 — library/tech-notes.md)
+    if (w.transcript && text && !w.turnText) console.log(`[${new Date().toISOString()}] 기록 파일에서 이 턴의 Claude 글을 못 읽음 — 기록 형식 확인(${path.basename(w.transcript)})`);
+    w.turnText = 0;
     const run = lastRun(w);
     const hit = text ? [...run].reverse().find((it) => it.text === text) : run.at(-1);
     if (hit) logChat(w, promote(hit));

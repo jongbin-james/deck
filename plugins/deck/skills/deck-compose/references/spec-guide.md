@@ -69,13 +69,13 @@ slides:
 
 | 구성 요소 | 칸 |
 |---|---|
-| table · chart · hierarchy · gantt | 같은 이름 패턴과 같은 칸. 좁은 칸일수록 표 열을 줄인다 |
+| table · chart · hierarchy · cycle · gantt | 같은 이름 패턴과 같은 칸. 좁은 칸일수록 표 열을 줄인다 |
 | list | `items: [글 \| {label, desc} \| {date, text}]` · `role: caption`(좁은 기둥) |
 | text | 문단 1–3개 |
 | cards | 작은 카드 1–4 `items[{value, unit, label, desc, icon, quiet}]` · `highlight`(번호) · `columns`(1이면 세로) |
 | kpi | 큰 숫자 하나 `{ value, unit, label, desc, highlight, quiet }` |
 | flow | `steps[{label, desc, icon}]` 2–9 · `highlight` · `direction: row\|column` |
-| image | `{ src, fit: cover\|contain, crop: top\|bottom\|left\|right }` |
+| image | `{ src, fit: cover\|contain, crop: top\|bottom\|left\|right, marks }` |
 | logos | `items[{src} \| {name}]` · `columns` |
 
 - 칸이 넘치면(DS-40) 항목을 줄이거나 `heights` · `span`을 고친다

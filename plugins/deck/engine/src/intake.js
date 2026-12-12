@@ -12,6 +12,12 @@ export const MAX_BYTES = 200 * 1024 * 1024;
 
 const loadSchema = () => JSON.parse(fs.readFileSync(SCHEMA_PATH, 'utf8'));
 
+/** brief 칸의 허용 값 — schema 선택지가 정본. mode는 화면 값 dense가 brief에서 read + density로 풀리므로 뺀다 */
+export function briefChoices(key) {
+  const vals = (loadSchema().fields.find((f) => f.key === key)?.options || []).map((o) => (typeof o === 'object' ? o.value : o));
+  return key === 'mode' ? vals.filter((v) => v !== 'dense') : vals;
+}
+
 /** 빠른 모드(목차 확인 건너뛰기)를 고를 수 있는 본문 장 수 — schema의 flow 칸 only_if */
 export const quickMax = () => loadSchema().fields.find((f) => f.key === 'flow').only_if.length.max;
 

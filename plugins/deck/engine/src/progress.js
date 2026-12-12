@@ -7,9 +7,11 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import * as yaml from 'js-yaml';
-import { LOOKS, PROJECT, ROOT, readFrontmatter } from './tokens.js';
+import { LOOKS, PROJECT, ROOT, SIZES, readFrontmatter } from './tokens.js';
+import { briefChoices } from './intake.js';
 import { quickMax } from './intake.js';
 import { fixedCopy } from './story-apply.js';
+import { flowGaps, SPINE_MIN_BODY } from './story.js';
 
 export const SCHEMA = 2;
 export const WORK = 'work';
@@ -20,8 +22,7 @@ export const STAGES = [
   { id: 4, name: '시안', gate: '시안', owner: 'slide-composer → render → snapshot', lab: 'design-critic' },
   { id: 5, name: '수정·마무리', gate: null, owner: '메인 · deck-feedback', lab: '학습 고리 · 디자인 기록' },
 ];
-export const RESEARCH = ['none', 'augment', 'full'];
-export const SIZES = ['16x9', '4x3', 'a4'];
+export const RESEARCH = briefChoices('research'); // none · augment · full
 
 const today = () => new Date().toISOString().slice(0, 10);
 const now = () => new Date().toISOString().slice(0, 16).replace('T', ' ');
@@ -125,7 +126,7 @@ export function checks(deck, n, { lab = isLab() } = {}) {
     const b = parsed || {};
     add('brief.md 앞머리를 읽을 수 있음', !!parsed);
     for (const k of ['title', 'purpose', 'mode', 'size', 'length', 'research']) add(`brief.${k} 채움`, !!String(b[k] ?? '').trim());
-    add('brief.mode는 present 또는 read', ['present', 'read'].includes(b.mode));
+    add(`brief.mode는 ${briefChoices('mode').join(' 또는 ')}`, briefChoices('mode').includes(b.mode));
     add(`brief.size는 ${SIZES.join('|')}`, SIZES.includes(String(b.size)));
     add(`brief.research는 ${RESEARCH.join('|')}`, RESEARCH.includes(String(b.research)));
     add('brief.confidential_terms 칸 있음(없으면 [])', Array.isArray(b.confidential_terms));
@@ -133,8 +134,8 @@ export function checks(deck, n, { lab = isLab() } = {}) {
     if (RESEARCH.slice(1).includes(String(b.research)) && Array.isArray(b.confidential_terms) && !b.confidential_terms.length && !askedOnScreen(deck)) add('검색 금지어 「없음」 — 사용자에게 물어 확인함(조사를 고른 덱)', null);
     const acc = b.brand?.accent;
     add('brief.brand.accent는 비우거나 6자리 hex', !!parsed && (!acc || /^#?[0-9A-Fa-f]{6}$/.test(String(acc))));
-    add('brief.citations는 비우거나 chapter|footer|none', !b.citations || ['chapter', 'footer', 'none'].includes(String(b.citations)));
-    add('brief.effort(작업 깊이)는 비우거나 high|medium|low', !b.effort || ['high', 'medium', 'low'].includes(String(b.effort)));
+    add(`brief.citations는 비우거나 ${briefChoices('citations').join('|')}`, !b.citations || briefChoices('citations').includes(String(b.citations)));
+    add(`brief.effort(작업 깊이)는 비우거나 ${briefChoices('effort').join('|')}`, !b.effort || briefChoices('effort').includes(String(b.effort)));
     add(`brief.look(모습)은 비우거나 ${LOOKS.join('|')}`, !b.look || LOOKS.includes(String(b.look)));
     add(`brief.flow(확인 방식)는 비우거나 standard|quick, quick은 본문 ${quickMax()}장 이하에서만`, !b.flow || b.flow === 'standard' || (b.flow === 'quick' && Number(b.length) <= quickMax()));
     const logo = b.brand?.logo;
@@ -155,6 +156,10 @@ export function checks(deck, n, { lab = isLab() } = {}) {
   if (n === 3) {
     const st = read(p(deck, '02_story', 'storyline.md'));
     add('storyline.md에 장 3개 이상(### sNN)', (st.match(/^###\s+s\d{2}/gm) || []).length >= 3);
+    const g = flowGaps(st);
+    if (g.body.length >= SPINE_MIN_BODY) add(`본문 ${SPINE_MIN_BODY}장 이상이면 「## 줄거리」(청중 질문 · 섹션 주장)가 있음`, !!g.spine?.sections.length);
+    add(`본문 장마다 「- 목표:」 있음${g.noGoal.length ? ` — 없음: ${g.noGoal.slice(0, 8).join(', ')}${g.noGoal.length > 8 ? ' …' : ''}` : ''}`, g.body.length > 0 && g.noGoal.length === 0);
+    add(`본문 장마다(본문 첫 장 제외) 「- 잇기:」 있음${g.noLink.length ? ` — 없음: ${g.noLink.slice(0, 8).join(', ')}${g.noLink.length > 8 ? ' …' : ''}` : ''}`, g.noLink.length === 0);
     const ids = [...new Set(st.match(/F-\d+[a-z]?/g) || [])];
     const known = new Set(loadFactList(deck).map((f) => String(f.id)));
     const missing = ids.filter((i) => !known.has(i));

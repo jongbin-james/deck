@@ -24,9 +24,6 @@ export function recommendMode(rec, { type = '', length = 0, size = '' } = {}) {
 /** 화면 용도(present · read · dense) → 브리프 칸(mode · density) */
 export const briefMode = (v) => (v === 'dense' ? { mode: 'read', density: 'dense' } : { mode: v, density: 'standard' });
 
-/** 브리프 칸 → 화면 용도 */
-export const screenMode = (b = {}) => (b.mode === 'read' && b.density === 'dense' ? 'dense' : b.mode || '');
-
 /** 고른 값 조합에 맞는 안내(notes) — when의 칸이 모두 같으면 */
 export function intakeNotes(schema, values) {
   return (schema?.notes || []).filter((n) => Object.entries(n.when || {}).every(([k, v]) => String(values?.[k] ?? '') === String(v))).map((n) => n.text);

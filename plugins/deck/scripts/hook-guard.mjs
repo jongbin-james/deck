@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// PreToolUse(Write|Edit|MultiEdit|NotebookEdit|Bash) — 도구로만 바꿔야 하는 파일을 막는다.
+// PreToolUse(Write|Edit|MultiEdit|NotebookEdit|Bash|PowerShell) — 도구로만 바꿔야 하는 파일을 막는다.
 //
 // - progress.json — `deck done · reopen · wait · received · note`로만. 직접 고치면 완료 조건·승인 해시 검사를 건너뛴다
 // - 05_qa/feedback.jsonl — `deck feedback`으로만 더한다(원장은 추가만). feedback.md는 원장에서 만든 보기 파일
@@ -29,7 +29,9 @@ function main() {
   const ti = payload.tool_input || {};
   if (tool === 'Bash' || tool === 'PowerShell') {
     const cmd = ti.command || '';
-    if (SHELL_WRITE.test(cmd)) return deny('진행 상태·피드백 원장·엔진 산출물·벤더 파일은 셸로 고치지 않습니다. deck done|reopen|wait|note|feedback, 또는 deck.yaml 수정 후 deck render를 쓰세요.');
+    const hit = cmd.match(SHELL_WRITE);
+    // 걸린 부분을 앞뒤 글자와 함께 보인다 — 주석 · 문자열 속 글자가 쓰기 꼴로 읽힌 오탐인지 바로 알게(회고 11회차 C1)
+    if (hit) return deny(`진행 상태·피드백 원장·엔진 산출물·벤더 파일은 셸로 고치지 않습니다. deck done|reopen|wait|note|feedback, 또는 deck.yaml 수정 후 deck render를 쓰세요. 걸린 부분: «${cmd.slice(Math.max(0, hit.index - 20), hit.index + hit[0].length + 20).replace(/\s+/g, ' ')}»`);
     if (SHELL_DELETE_DECKS.test(cmd)) return deny('decks/ 아래를 지우는 명령은 되돌릴 수 없어 막습니다. 사용자에게 무엇을 왜 지울지 확인받고, 사용자가 직접 실행하게 하세요.');
     if (SHELL_ANSWERS.test(cmd)) return deny('작업 화면은 사용자가 답하는 자리라 셸로 열거나 답을 보내지 않습니다. 물을 것은 AskUserQuestion으로 물으세요.');
     return;

@@ -140,6 +140,8 @@ export class Tokens {
       fill: t.fill, highlightFill: t['highlight-fill'], softFill: t['soft-fill'],
       pad: pick(t.pad), gap: pick(t.gap), stack: pick(t.stack), listGap: pick(t['list-gap']), sectionGap: pick(t['section-gap']),
       stretchMax: t['stretch-max'] ?? Infinity,
+      stretchBlank: t['stretch-blank'] ?? 1,
+      maxSpan: t['max-span'] ?? null,
     };
   }
 

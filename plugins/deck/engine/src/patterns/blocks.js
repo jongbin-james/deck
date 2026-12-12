@@ -6,6 +6,7 @@ import { text, icon } from './common.js';
 import { layoutText } from '../text.js';
 import { checkStepIcons } from '../icons.js';
 import { valueTokens, valueWidth, valueUnit, labelParas } from './value.js';
+import { isNumericCell } from '../tables.js';
 
 const noteSchema = { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 2 };
 const valueSchema = { type: ['string', 'number'] };
@@ -111,7 +112,7 @@ export const SLOT_FIELDS = {
  * 본문 장 아래 칸. 맨 아래 핵심 문장 띠(takeaway), 그 위 요점 상자(points).
  * 반환 { els, area } — area는 주인공이 쓸 남은 본문 영역
  */
-export function bottomSlots(ctx, s, a) {
+export function bottomSlots(ctx, s, a, { descRole = 'body' } = {}) {
   const { tokens } = ctx;
   const C = tokens.card();
   const els = [];
@@ -132,7 +133,7 @@ export function bottomSlots(ctx, s, a) {
     const ic = groupIcons(ctx, s.points, `${s.id}.points`);
     const pad = C.pad - 4;
     const inset = [pad, pad, pad, pad + (ic ? ic.size + ic.gap : 0)];
-    const parasOf = (p) => labelParas(ctx, p, { descGap: 4 });
+    const parasOf = (p) => labelParas(ctx, p, { descGap: 4, descRole }); // 도식 장이면 노드 설명과 같은 caption — 받침이 주인공보다 크게 읽히지 않게
     const h = Math.max(...s.points.map((p) => layoutText(tokens, { role: 'body', paras: parasOf(p), w: w - 2 * pad }).height)) + inset[2] + inset[3];
     const y = bottom - h;
     s.points.forEach((p, i) => {
@@ -251,20 +252,25 @@ export const cards = {
     if (n > maxItems) ctx.issue('error', `${s.id}.cards`, `카드 ${n}개 > ${maxItems}개${tokens.density === 'dense' ? '' : '(조밀 모드에서만 6개까지)'}`, 'SPEC');
     const cols = Math.min(s.cards.columns || n, n);
     const rows = Math.ceil(n / cols);
-    const w = (a.w - C.gap * (cols - 1)) / cols;
+    // 카드 폭 상한(card.max-span 단) — 2장이 전폭으로 늘지 않게, 왼쪽 맞춤으로 제목 시작선을 지킨다(backlog #29).
+    // 위아래에 전폭 줄(숫자 띠 · 받침 줄 · 핵심 문장 띠)이 있으면 그 끝선에 맞춰 상한을 걸지 않는다
+    const wide = s.kpis || s.points || s.takeaway;
+    const w = Math.min((a.w - C.gap * (cols - 1)) / cols, C.maxSpan && !wide ? ctx.grid.span(0, C.maxSpan).w : Infinity);
     const inner = w - 2 * C.pad;
     const ic = groupIcons(ctx, items, `${s.id}.cards`);
     // 숫자가 주인공인 장(카드 hero-max-items개 이하 · 숫자 띠 없음)만 한 단계 크게 — 넓으면 기본 단계(DS-18)
     const V = valueTokens(tokens);
     const roles = n <= V.heroMax && !s.kpis && V.heroRole !== V.role ? [V.heroRole, V.role] : [V.role];
     const role = valueRole(ctx, items, inner, `${s.id}.cards`, roles);
-    const nat = Math.max(...items.map((it) => cardNatural(ctx, it, inner, role, ic)));
+    const nats = items.map((it) => cardNatural(ctx, it, inner, role, ic));
+    const nat = Math.max(...nats);
     const textH = Math.max(...items.map((it) => layoutText(tokens, { role: 'body', paras: cardParas(ctx, it, false), w: inner }).height));
     const noteH = noteHeight(ctx, s, ctx.grid.span(0, 8).w);
     const avail = s.note ? a.h - noteH - C.sectionGap : a.h;
     // 메모가 없으면 카드 면이 남은 높이 쪽으로 늘되 글 높이의 stretch-max배까지만(DS-46 — 속 빈 카드 대신 아래 빈칸이 DS-41로 드러난다)
     const fill = (avail - C.gap * (rows - 1)) / rows;
-    const rowH = s.note ? nat : Math.max(nat, Math.min(fill, nat * C.stretchMax));
+    // 가장 짧은 카드의 아래 빈 높이가 면의 stretch-blank를 넘지 않게도 막는다(backlog #76 — 짧은 카드 아래 절반이 비던 것)
+    const rowH = s.note ? nat : Math.max(nat, Math.min(fill, nat * C.stretchMax, (Math.min(...nats) - C.pad) / (1 - C.stretchBlank)));
     const blockH = rowH * rows + C.gap * (rows - 1);
     if (blockH > avail + 0.5) ctx.issue('error', `${s.id}.cards`, `카드 높이 ${blockH.toFixed(0)}pt가 본문 영역 ${avail.toFixed(0)}pt를 넘습니다 — 설명을 줄이거나 points·takeaway를 뺍니다`, 'DS-12');
     const els = [];
@@ -284,10 +290,11 @@ export const cards = {
 export const compare = {
   name: 'compare',
   chrome: true,
-  summary: '비교: 같은 행 이름을 공유하는 2–3칸(지금과 바꾼 뒤, A안과 B안). 강조 칸은 옅은 강조 면 + 강조색 이름(값은 잉크), 칸 사이 화살표',
+  summary: '비교: 같은 행 이름을 공유하는 2–3칸(지금과 바꾼 뒤, A안과 B안). 강조 칸은 옅은 강조 면 + 강조색 이름(값은 잉크), 칸 사이 화살표(kind: options면 없음)',
   budget: [
     'rows: 행 이름 2–5개(1–2줄)',
-    'columns: 2–3칸, 칸마다 label 1줄 + values(행 수와 같게, 값마다 1줄 — title 크기)',
+    'columns: 2–3칸, label 1줄 + values(행 수만큼) — 숫자뿐인 행은 title 1줄, 낱말 행은 본문 2줄까지',
+    'kind: options — 나란한 선택지(화살표 없음)',
     'highlight: true는 한 칸만(보통 마지막 칸) — 제목이 그 칸을 짚을 때만(DS-01)',
     'note: 선택 1–2문단(아래) — 조건 · 약속이면 points, 결론 · 요청 한 문장이면 takeaway',
   ],
@@ -303,6 +310,7 @@ export const compare = {
             type: 'array', minItems: 2, maxItems: 3,
             items: { type: 'object', required: ['label', 'values'], properties: { label: { type: 'string' }, values: { type: 'array', items: valueSchema }, highlight: { type: 'boolean' } } },
           },
+          kind: { enum: ['change', 'options'] },
         },
       },
       note: noteSchema,
@@ -318,13 +326,21 @@ export const compare = {
     for (const col of columns) if (col.values.length !== nR) ctx.issue('error', `${s.id}.compare`, `칸 「${col.label}」의 값 ${col.values.length}개 ≠ 행 ${nR}개`, 'DV');
     if (columns.filter((c) => c.highlight).length > 1) ctx.issue('warn', `${s.id}.compare`, '강조 칸은 하나만(DS-01)', 'DS-01');
     const labelW = grid.span(0, nC === 2 ? 3 : 2).w;
-    const arrowGap = 48;
+    // 바뀜(change, 기본)은 칸 사이 화살표 · 나란한 선택지(options)는 화살표 없이 카드 간격(backlog #75)
+    const arrows = s.compare.kind !== 'options';
+    const arrowGap = arrows ? tokens.fm.diagram['compare-gap'] : C.gap;
+    const arrowIn = 3 * tokens.fm.spacing.base;
     const x0 = a.x + labelW + C.gap;
     const cw = (a.x + a.w - x0 - arrowGap * (nC - 1)) / nC;
     const body = tokens.style('body');
-    const vs = tokens.style('title');
+    // 행의 값이 모두 숫자일 때만 숫자 단계(title) — 낱말 값을 제목 크기로 그리면 제목과 같은 무게가 된다(DS-18 · AT-10, backlog #75)
+    const numericRow = rows.map((_, ri) => columns.every((col) => { const v = col.values[ri]; return typeof v === 'number' || isNumericCell(String(v ?? '')); }));
+    const vRole = (ri) => (numericRow[ri] ? 'title' : 'body');
+    const vLines = (ri) => (numericRow[ri] ? 1 : 2);
+    const vLay = (v, ri) => layoutText(tokens, { role: vRole(ri), paras: [String(v)], w: cw - 2 * C.pad, maxLines: vLines(ri) });
+    const vH = Math.max(...rows.map((_, ri) => Math.max(tokens.style(vRole(ri)).lineSpacing, ...columns.map((col) => (col.values[ri] == null ? 0 : vLay(col.values[ri], ri).height)))));
     const headH = C.pad + body.lineSpacing + C.stack;
-    const rowNat = vs.lineSpacing + 2 * C.stack;
+    const rowNat = vH + 2 * C.stack;
     const noteH = noteHeight(ctx, s, grid.span(0, 8).w);
     const avail = s.note ? a.h - noteH - C.sectionGap : a.h;
     const rowH = s.note ? rowNat : Math.max(rowNat, (avail - headH - C.pad) / nR);
@@ -339,12 +355,13 @@ export const compare = {
       els.push(text(ctx, `${s.id}.col${ci + 1}.label`, 'body', { x: x + C.pad, y: a.y + C.pad, w: cw - 2 * C.pad }, [col.label], { maxLines: 1, weight: strong(ctx), color: hi ? 'accent' : 'ink-2' }));
       col.values.forEach((v, ri) => {
         const ry = a.y + headH + ri * rowH;
-        els.push(text(ctx, `${s.id}.col${ci + 1}.v${ri + 1}`, 'title', { x: x + C.pad, y: ry + (rowH - vs.lineSpacing) / 2, w: cw - 2 * C.pad }, [String(v)], { maxLines: 1, color: hi ? 'ink' : 'ink-2' })); // 강조색은 칸 이름 한 곳 — 값마다 칠하면 강조가 행 수만큼 는다(DS-01)
+        const vh = vLay(v, ri).height;
+        els.push(text(ctx, `${s.id}.col${ci + 1}.v${ri + 1}`, vRole(ri), { x: x + C.pad, y: ry + (rowH - vh) / 2, w: cw - 2 * C.pad }, [String(v)], { maxLines: vLines(ri), color: hi ? 'ink' : 'ink-2' })); // 강조색은 칸 이름 한 곳 — 값마다 칠하면 강조가 행 수만큼 는다(DS-01)
         if (ri > 0) sep(`${s.id}.col${ci + 1}.sep${ri}`, x + C.pad, x + cw - C.pad, ry);
       });
-      if (ci < nC - 1) {
+      if (arrows && ci < nC - 1) {
         const ym = a.y + headH + (rowH * nR) / 2;
-        els.push({ kind: 'line', id: `${s.id}.arrow${ci + 1}`, x1: x + cw + 12, y1: ym, x2: x + cw + arrowGap - 12, y2: ym, color: tokens.fm.diagram.line, width: tokens.fm.stroke.rule, tail: 'triangle' });
+        els.push({ kind: 'line', id: `${s.id}.arrow${ci + 1}`, x1: x + cw + arrowIn, y1: ym, x2: x + cw + arrowGap - arrowIn, y2: ym, color: tokens.fm.diagram.line, width: tokens.fm.stroke.rule, tail: 'triangle' });
       }
     });
     rows.forEach((r, ri) => {

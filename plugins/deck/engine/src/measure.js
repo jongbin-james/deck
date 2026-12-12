@@ -15,16 +15,12 @@ const DEPENDENT = /^(위한|위해|대한|대해|통한|통해|따른|따라|관
 // 복합 명사(「자율 경영」「2027년 27%」)가 갈라지지 않게 감점한다.
 const ENDING = new Set([...'의을를은는이가에서로와과도만고며면게지한된할인적던운른든난까요다죠니해여어아데']);
 const HANGUL = /[가-힣]/;
-let widthFactor = 1.0; // 스파이크 S5 보정값을 넣는 자리
+const widthFactor = 1.0; // 폭 보정값(실측 결과 1.0 — library/tech-notes.md)
 // 출처 위첨자 자리 표시(사용자 영역 글자 — 원문에 나오지 않음). 줄 예측에 위첨자 폭을 넣으려고 layoutText가 끼워 넣고,
 // textWidth가 opts.sup = [첫 번호 폭(앞 글과의 간격 포함), 이어 붙는 번호 폭(쉼표 포함)]으로 잰다. 돌려주는 줄에서는 지운다
 export const SUP_FIRST = '\uE000';
 export const SUP_NEXT = '\uE001';
 export const SUP_MARKS = /[\uE000\uE001]/g;
-
-export function setWidthFactor(f) {
-  widthFactor = f;
-}
 
 /** 텍스트 한 줄의 폭(pt). tracking은 em 단위(−0.01 = −1%). */
 export function textWidth(text, { ps, size, tracking = 0, sup = null }) {
@@ -178,17 +174,10 @@ export function midWordBreaks(original, lines) {
     }
     const before = src[pos - 1];
     const after = src[pos];
-    if (before !== ' ' && after !== ' ' && isHangul(before) && isHangul(after)) {
+    // 어절 안 끊김 — 한글 사이뿐 아니라 한글 어절 안의 기호 · 숫자 옆(「화~ / 금」 「1,357 / 박스」, backlog #47). 영문 · URL끼리는 보지 않는다
+    if (before != null && after != null && !/\s/.test(before) && !/\s/.test(after) && (isHangul(before) || isHangul(after))) {
       found.push({ line: i, before, after });
     }
   }
   return found;
-}
-
-/** 예측 줄과 실제 줄이 같은지(공백·줄 끝 기호 무시) */
-export function sameLines(predicted, actual) {
-  const norm = (arr) => arr.map((s) => String(s).replace(/[\r\u000b\n]/g, '').trim()).filter((s, i, a) => !(s === '' && i === a.length - 1));
-  const a = norm(predicted);
-  const b = norm(actual);
-  return a.length === b.length && a.every((s, i) => s === b[i]);
 }

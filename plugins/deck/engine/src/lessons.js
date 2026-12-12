@@ -1,15 +1,12 @@
-// 교훈 원장(library/lessons.yaml) · 좋은 예시(library/exemplars/) — 피드백이 하네스를 보강한 기록.
+// 교훈 원장(library/lessons.yaml) — 피드백이 하네스를 보강한 기록.
 // 원장은 「왜 · 어디를 보강했나」만 담고, 규칙 내용은 정본 원자(DESIGN.md · 스킬)에 둔다.
 import fs from 'node:fs';
 import path from 'node:path';
 import * as yaml from 'js-yaml';
 import { ROOT } from './tokens.js';
-import { withLockSync } from './lock.js';
 
 export const LIB = () => process.env.DECK_LIBRARY || path.join(ROOT, 'library');
 const lessonsFile = () => path.join(LIB(), 'lessons.yaml');
-const exDir = () => path.join(LIB(), 'exemplars');
-const exIndex = () => path.join(exDir(), 'index.yaml');
 
 export const TYPES = ['copy', 'design', 'logic', 'fact'];
 // 원인 층 — 강제력이 센 순서(앞일수록 셈). 보강은 앞쪽 층부터 고른다
@@ -78,7 +75,7 @@ export function checkLessons(ruleIds = []) {
         const rel = kind === 'skill' ? `.claude/skills/${file[1]}/SKILL.md` : kind === 'agent' ? `.claude/agents/${file[1]}.md` : file[1];
         if (!fs.existsSync(path.join(ROOT, rel))) err(`파일 없음: ${rel}`);
       } else if (backlog) {
-        if (!new RegExp(`^\\|\\s*${backlog[1]}\\s*\\|`, 'm').test(read(path.join(LIB(), 'engine-backlog.md')))) err(`engine-backlog #${backlog[1]} 없음`);
+        if (!new RegExp(`^\\|\\s*${backlog[1]}\\s*\\|`, 'm').test(read(path.join(LIB(), 'engine-backlog.md')) + read(path.join(LIB(), 'archive', 'engine-backlog-closed.md')))) err(`engine-backlog #${backlog[1]} 없음`);
       } else if (!/^pattern:[a-z-]+$/.test(s)) err(`보강 위치 형식: DS-01 · lint:ID · pattern:이름 · skill:이름 · agent:이름 · test:경로 · file:경로 · backlog:#N — 「${s}」`);
     }
     const recur = Array.isArray(l.recur) ? l.recur : [];
@@ -100,34 +97,7 @@ export function findLessons(words) {
   });
 }
 
-export function loadExemplars() {
-  const t = read(exIndex());
-  if (!t.trim()) return [];
-  const d = yaml.load(t);
-  return Array.isArray(d) ? d : [];
-}
-
-/** 05_qa/vN/png/slide-NN.png → library/exemplars/ 로 복사하고 색인에 더함 */
-export function addExemplar(deck, { page, version, why, kind = 'praise', slide = '' }) {
-  if (!why) throw new Error('--why "무엇이 좋았나(구성 · 시각 중심 · 강조)"가 필요합니다');
-  if (!['praise', 'draft', 'gate-c'].includes(kind)) throw new Error('--kind는 praise|draft(시안 확인 때 칭찬)');
-  const nn = String(page).padStart(2, '0');
-  const src = path.join(deck, '05_qa', version, 'png', `slide-${nn}.png`);
-  if (!fs.existsSync(src)) throw new Error(`장 그림이 없습니다: ${path.relative(ROOT, src)} — deck shots 먼저`);
-  fs.mkdirSync(exDir(), { recursive: true });
-  // 두 창이 동시에 더해도 번호가 겹치지 않게 — 읽기부터 쓰기까지 잠금 안에서
-  return withLockSync('exemplars', () => {
-    const list = loadExemplars();
-    const id = `EX-${String(list.length + 1).padStart(2, '0')}`;
-    const file = `${id}-${path.basename(deck)}-${version}-p${nn}.png`;
-    fs.copyFileSync(src, path.join(exDir(), file));
-    list.push({ id, date: new Date().toISOString().slice(0, 10), deck: path.basename(deck), version, page: Number(page), slide, kind, file, why });
-    fs.writeFileSync(exIndex(), '# 좋은 예시 색인 — `bin/deck exemplar add`로만 더한다. 그림은 로컬 전용(외부로 보내지 않음)\n' + yaml.dump(list, { lineWidth: 200 }));
-    return { id, file };
-  }, { what: '좋은 예시 번호' });
-}
-
-/** 구성 · 채점이 읽는 체크리스트 — 살아 있는 교훈과 좋은 예시 */
+/** 구성 · 채점이 읽는 체크리스트 — 살아 있는 교훈 */
 export function checklist({ types = TYPES, scope = 'all' } = {}) {
   const ls = loadLessons().filter((l) => l.status === 'active' && types.includes(l.type) && (scope === 'any' || l.scope === 'all'));
   const lines = ['# 사용자 지적 이력 체크리스트', '', '지난 피드백에서 배운 것. 장마다 하나라도 어기면 사용자가 다시 지적한다.', ''];
@@ -137,9 +107,5 @@ export function checklist({ types = TYPES, scope = 'all' } = {}) {
     lines.push(`- **${l.id}** [${l.type}${r ? ` · 재발 ${r}` : ''}] ${l.pattern}`);
     lines.push(`  - 지킴: ${(l.guards || []).join(' · ')}`);
   }
-  const ex = loadExemplars();
-  lines.push('', '## 좋은 예시(사용자가 승인 · 칭찬한 장)', '');
-  if (!ex.length) lines.push('(아직 없음)');
-  for (const e of ex) lines.push(`- ${e.id} ${path.relative(ROOT, path.join(exDir(), e.file))} — ${e.why}`);
   return lines.join('\n');
 }
