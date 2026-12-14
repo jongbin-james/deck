@@ -10,6 +10,7 @@
 //       Claude의 말은 기록 파일(transcript)을 이어 읽어 비춘다 — 턴의 마지막 말 · 대화에 대한 첫 답 · 질문 앞의 말은 말풍선, 나머지는 접힌 진행 글.
 // 보안: 127.0.0.1에만 연다. 화면은 한 번 쓰면 버려지는 코드(/go/<코드>)로 들어와 쿠키를 받고, 주소에는 창 이름(/w/<창>)만 남는다. 훅은 다른 토큰(x-deck-hook)을 쓴다.
 // Host가 다르면 거절(DNS 재바인딩 방어), 화면의 POST는 같은 Origin일 때만, 읽기는 다른 사이트 · 다른 포트의 페이지가 부르면 거절(쿠키는 포트를 가리지 않는다). 파일은 decks/ 안 실제 경로의 장 그림 · 판 · 최종본만 내준다. progress.json은 쓰지 않는다(새 덱 만들기만 init으로).
+// 미리 보기: 아직 그림이 없는 장은 deck.yaml에서 바로 그린 SVG를 메모리에서 내준다(/api/live — live.js). 디스크에 쓰지 않고, 확인 지점이 아니다.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -22,12 +23,15 @@ import { guessType, intakeNotes } from '../intake-rules.js';
 import { feedbackItems, gateHash, init, isLegacy, latestSnapshot, load, openStage, researchOf } from '../progress.js';
 import { lintFile } from '../lint.js';
 import { storyBlocks, applyStory } from '../story-apply.js';
+import * as yaml from 'js-yaml';
 import { alivePid, bindSession, holderOf, readBinding } from '../sessions.js';
 import { autoAllow, describe, splitHint, inside, pressesPage } from './allow.js';
 import { studioHome, connFile, inboxFile } from './conn.js';
-import { deckCard, deckDetail, deckDirs, draftView, finalView, fingerprint, pinsView, storyView, titleOf } from './view.js';
-import { planDraft } from '../draft-apply.js';
-import { draftAnswer, finalAnswer, pinMessage, storyAnswer, writeReview } from './review.js';
+import { deckCard, deckDetail, deckDirs, draftView, finalView, fingerprint, outlineOf, pinsView, storyView, titleOf } from './view.js';
+import { liveSlides } from './live.js';
+import { opsOfEdits, opsSummary, planEdits, previewEdit } from '../edit.js';
+import { draftAnswer, editMessage, finalAnswer, importMessage, pinMessage, storyAnswer, writeReview } from './review.js';
+import { importLine, planImport, writeImport } from '../pptx-import.js';
 import { GUIDE_DIR, GUIDE_SLUG, guideCard, guideDetail, guideFile, guideFinal, loadGuide } from './guide.js';
 
 /** 화면 파일 — 배포판은 DECK_STUDIO_HTML로 다른 경로를 줄 수 있다 */
@@ -582,6 +586,9 @@ export function startStudio({ project, decksDir = path.join(project, 'decks'), p
     const logo = form.get('logo');
     const hasLogo = logo && typeof logo !== 'string';
     if (hasLogo && logoProblem(logo.name, schema)) errors.push(logoProblem(logo.name, schema));
+    const tpl = form.get('template'); // 회사 양식을 그대로 쓰기로 고른 PPTX
+    const hasTpl = tpl && typeof tpl !== 'string';
+    if (hasTpl && !/\.pptx$/i.test(tpl.name)) errors.push('회사 양식: PowerPoint 파일(.pptx)만');
     if (errors.length) throw fail(400, errors.join(' · '));
     const found = findReq(String(form.get('id')));
     const ask = found && found.req.status === 'pending' && ['home', 'next'].includes(found.req.kind) ? found.req : null;
@@ -602,6 +609,18 @@ export function startStudio({ project, decksDir = path.join(project, 'decks'), p
       };
       for (const f of form.getAll('files')) if (typeof f !== 'string') await put(f);
       if (hasLogo) values['brand.logo'] = await put(logo);
+      // 회사 양식: 덱 폴더 brand/에 사본과 분석 결과를 둔다. 그대로 쓸 수 없는 양식이면 덱은 만들고 까닭만 알린다(색 · 서체 · 로고는 화면이 이미 가져왔다)
+      let tplNote = '';
+      if (hasTpl) {
+        try {
+          const { writeTemplate } = await import('../template.js');
+          const r = await writeTemplate(dir, Buffer.from(await tpl.arrayBuffer()), { source: safeName(tpl.name) });
+          values['brand.template'] = r.rel;
+          tplNote = `회사 양식(${safeName(tpl.name)})을 ${r.rel}에 준비했습니다 — 03_spec/deck.yaml의 deck.template에 이 경로를 적으면 회사 마스터 · 레이아웃 위에 만듭니다(모습 선택은 쓰이지 않고, 로고 · 머리글 · 바닥글은 양식의 것). ${r.analysis.notes.join(' ')}`.trim();
+        } catch (e) {
+          tplNote = `회사 양식(${safeName(tpl.name)})은 그대로 쓰지 못했습니다 — ${e.message}`;
+        }
+      }
       applyIntake(dir, values, saved);
       fs.writeFileSync(path.join(dir, 'intake.json'), JSON.stringify({ at: nowIso(), source: 'studio', values, files: saved }, null, 1));
       useDeck(w, dir);
@@ -614,6 +633,7 @@ export function startStudio({ project, decksDir = path.join(project, 'decks'), p
           `고른 값: ${label('mode')} · ${label('size')} · 본문 약 ${values.length}장 · 리서치 ${label('research')} · 출처 ${label('citations')} · 확인 ${values.flow === 'quick' ? '시안만(빠른 모드 — 목차 확인을 묻지 않고 시안까지 이어 감)' : '목차와 시안'} · 작업 깊이 ${label('effort') || '높음'} · 모습 ${label('look')} · 포인트 컬러 ${values['brand.accent'] || '무채색'} · 로고 ${values['brand.logo'] || '없음'} · 검색 금지어 ${values.confidential_terms?.length ? values.confidential_terms.join(', ') : '없음'}`,
           `받은 자료 ${saved.length}개${saved.length ? `: ${saved.join(', ')}` : ''}`,
           ...notes.map((n) => `안내: ${n}`),
+          ...(tplNote ? [`안내: ${tplNote}`] : []),
         ].join('\n'),
       });
       const { accent, size } = w.defaults; // 제목 · 개요는 이 덱의 것 — 다음 새 덱에는 색 · 크기만 남긴다
@@ -680,14 +700,11 @@ export function startStudio({ project, decksDir = path.join(project, 'decks'), p
         kind: 'draft', action: body.action === 'comments' ? 'comments' : 'approve', version: v, hash: body.hash,
         comments: list(body.comments).map((c) => ({ no: Number(c.no) || null, slide: str(c.slide, 8), ...(num(c.x) != null ? { x: num(c.x), y: num(c.y) ?? 0 } : {}), text: str(c.text) })).filter((c) => c.text),
         overall: str(body.overall),
-        edits: list(body.edits).map((e) => ({ id: str(e.id, 8), ...(e.title != null ? { title: str(e.title, 300) } : {}), ...(e.subtitle != null ? { subtitle: str(e.subtitle, 600) } : {}) })).filter((e) => e.title != null || e.subtitle != null),
+        // 직접 고친 것 — 옛 화면이 보내던 제목 · 부제(edits)도 같은 연산으로 바꿔 적는다
+        ops: [...opsOfEdits(specNow(dir), list(body.edits).map((e) => ({ id: str(e.id, 8), ...(e.title != null ? { title: str(e.title, 300) } : {}), ...(e.subtitle != null ? { subtitle: str(e.subtitle, 600) } : {}) }))), ...cleanOps(body.ops)],
       };
       if (review.action === 'comments' && !review.comments.length && !review.overall) throw fail(400, '의견이 비었습니다');
-      try {
-        if (review.edits.length) planDraft(dir, review.edits); // 옮길 수 있는지 먼저 본다(쓰지 않음)
-      } catch (e) {
-        throw fail(400, e.message);
-      }
+      checkOps(dir, review.ops); // 옮길 수 있는지 먼저 본다(쓰지 않음)
       const { rel } = writeReview(dir, review);
       const r = draftAnswer(dir, review, rel);
       return deliver(w, req, { answers: answerAll(req, r.answer), context: r.context });
@@ -753,6 +770,131 @@ export function startStudio({ project, decksDir = path.join(project, 'decks'), p
     const it = say(w, { role: 'me', text, status: 'queued', pin: { id: key, no, ...(title ? { title } : {}) } });
     enqueue(w, pinMessage(dir, review, rel), { chat: it, pin: key });
     return { id: key };
+  }
+
+  // ── 화면에서 바로 고치기 ─────────────────────────
+  const specNow = (dir) => {
+    try {
+      return yaml.load(fs.readFileSync(path.join(dir, '03_spec', 'deck.yaml'), 'utf8'));
+    } catch {
+      return null;
+    }
+  };
+  const SID = /^s\d{2,3}[a-z]?$/;
+  /** 화면이 보낸 연산을 아는 모양으로만 — 모르는 칸은 버린다 */
+  function cleanOps(v) {
+    return list(v).slice(0, 400).map((o) => {
+      const slide = str(o?.slide, 8);
+      const p = str(o?.path, 300);
+      if (o?.op === 'order') return { op: 'order', ids: list(o.ids).slice(0, 400).map((x) => str(x, 8)) };
+      if (!SID.test(slide)) return null;
+      if (o.op === 'remove') return { op: 'remove', slide };
+      if (o.op === 'duplicate') return { op: 'duplicate', slide, ...(SID.test(str(o.id, 8)) ? { id: str(o.id, 8) } : {}) };
+      if (!p) return null;
+      if (o.op === 'text') return { op: 'text', slide, path: p, value: String(o.value ?? '').slice(0, 2000), ...(o.was != null ? { was: String(o.was).slice(0, 4000) } : {}), ...(Array.isArray(o.also) ? { also: o.also.slice(0, 60).map((x) => str(x, 300)) } : {}) };
+      if (o.op === 'highlight') return { op: 'highlight', slide, path: p, value: typeof o.value === 'number' ? o.value : o.value == null ? null : str(o.value, 200) };
+      if (o.op === 'image') return { op: 'image', slide, path: p, value: str(o.value, 300) };
+      return null;
+    }).filter(Boolean);
+  }
+  /** 보내기 전에 — 옮기지 못할 것이 하나라도 있으면 무엇이 왜 안 되는지 돌려준다(화면이 그 자리에 보여 준다) */
+  function checkOps(dir, ops) {
+    if (!ops.length) return;
+    let plan;
+    try {
+      plan = planEdits(dir, ops);
+    } catch (e) {
+      throw fail(400, `고친 것을 옮길 수 없습니다: ${e.message}`);
+    }
+    if (plan.failed.length) throw Object.assign(fail(400, `옮길 수 없는 곳이 ${plan.failed.length}곳 있습니다. ${plan.failed[0].reason}`), { failed: plan.failed.map((f) => ({ ...f, op: ops[f.i] })) });
+  }
+  const editDeck = (w) => {
+    const dir = w?.engaged ? current(w) : null;
+    if (!dir || isLegacy(load(dir))) throw fail(409, '고칠 덱이 없습니다');
+    if (!fs.existsSync(path.join(dir, '03_spec', 'deck.yaml'))) throw fail(409, '아직 장을 만들기 전입니다');
+    return dir;
+  };
+  /** 즉시 미리 보기 — 덱 폴더에 쓰지 않는다 */
+  function editPreview(w, body) {
+    const dir = editDeck(w);
+    try {
+      return previewEdit(dir, { ops: cleanOps(body.ops), slide: str(body.slide, 8) });
+    } catch (e) {
+      throw fail(400, `미리 보기를 만들지 못했습니다: ${e.message}`);
+    }
+  }
+  /** 확인 질문 밖에서 고친 것 — 의견 파일에 적고 바로 Claude에게 보낸다(핀과 같은 길). 덱 파일은 Claude가 엔진 명령으로 옮긴다 */
+  function edit(w, body) {
+    if (!w || w.ended) throw fail(409, 'Claude가 꺼져 있습니다. Claude에서 /start를 입력하면 이어집니다.');
+    const dir = editDeck(w);
+    const ops = cleanOps(body.ops);
+    if (!ops.length) throw fail(400, '고친 것이 없습니다');
+    checkOps(dir, ops);
+    const review = { kind: 'edit', action: 'edit', ops, comments: [], overall: '' };
+    const { rel } = writeReview(dir, review);
+    const it = say(w, { role: 'me', text: `화면에서 직접 고쳤습니다(${opsSummary(ops)})`, status: 'queued' });
+    enqueue(w, editMessage(dir, review, rel), { chat: it });
+    return { id: path.basename(rel, '.json') };
+  }
+  /** 바꿀 그림 올리기 — 받은 자료 폴더에 새 파일로 둔다(있던 파일은 덮어쓰지 않음). 덱에 쓰이는 것은 고친 것을 보낸 뒤 */
+  async function editImage(w, file) {
+    const dir = editDeck(w);
+    if (!file || typeof file === 'string' || !file.size) throw fail(400, '그림 파일이 없습니다');
+    const name = safeName(file.name);
+    if (!/\.(png|jpe?g|gif|webp)$/i.test(name)) throw fail(400, 'PNG · JPG · GIF · WEBP 그림만 받습니다');
+    const inbox = path.join(dir, '00_inbox');
+    fs.mkdirSync(inbox, { recursive: true });
+    const to = uniquePath(inbox, name);
+    fs.writeFileSync(to, Buffer.from(await file.arrayBuffer()), { flag: 'wx' });
+    return { path: path.relative(dir, to).split(path.sep).join('/'), name: path.basename(to) };
+  }
+
+  /**
+   * PowerPoint에서 고친 파일 올리기 — 받은 자료 폴더에 새 파일로 두고, 그 판과 견줘 바뀐 것을 나눠 돌려준다(덱은 바꾸지 않음).
+   * 반환 { id, base, counts, groups: [{ level, title, lines }] } — 바뀐 것이 없으면 id 없이
+   */
+  async function importFile(w, file) {
+    const dir = editDeck(w);
+    if (!file || typeof file === 'string' || !file.size) throw fail(400, 'PowerPoint 파일이 없습니다');
+    const name = safeName(file.name);
+    if (!/\.pptx$/i.test(name)) throw fail(400, 'PowerPoint 파일(.pptx)만 받습니다');
+    const inbox = path.join(dir, '00_inbox');
+    fs.mkdirSync(inbox, { recursive: true });
+    const to = uniquePath(inbox, name);
+    fs.writeFileSync(to, Buffer.from(await file.arrayBuffer()), { flag: 'wx' });
+    let plan;
+    try {
+      plan = await planImport(dir, to);
+    } catch (e) {
+      fs.rmSync(to, { force: true }); // 읽지 못한 파일은 남기지 않는다(방금 이 요청이 만든 사본)
+      throw fail(400, e.message);
+    }
+    const groups = ['auto', 'ask', 'manual'].map((level) => ({ level, lines: plan.changes.filter((c) => c.level === level).map(importLine) })).filter((g) => g.lines.length);
+    if (!plan.changes.length) {
+      fs.rmSync(to, { force: true });
+      return { base: plan.base, counts: plan.counts, groups };
+    }
+    const { rel } = writeImport(dir, plan);
+    return { id: path.basename(rel, '.json'), base: plan.base, counts: plan.counts, groups };
+  }
+  /** 올린 파일의 고친 것을 덱에 반영해 달라고 Claude에게 보낸다 — 옮기는 것은 엔진 명령(deck import apply) */
+  function importSend(w, body) {
+    if (!w || w.ended) throw fail(409, 'Claude가 꺼져 있습니다. Claude에서 /start를 입력하면 이어집니다.');
+    const dir = editDeck(w);
+    const id = str(body.id, 24);
+    if (!/^import-\d+$/.test(id)) throw fail(400, '올린 파일의 기록을 찾지 못했습니다');
+    const rel = `05_qa/review/${id}.json`;
+    let review;
+    try {
+      review = JSON.parse(fs.readFileSync(path.join(dir, rel), 'utf8'));
+    } catch {
+      throw fail(400, '올린 파일의 기록을 찾지 못했습니다');
+    }
+    if (review.applied) throw fail(409, '이미 반영한 파일입니다');
+    const c = review.counts || {};
+    const it = say(w, { role: 'me', text: `PowerPoint에서 고친 파일을 올렸습니다(바로 옮길 것 ${c.auto || 0} · 확인할 것 ${c.ask || 0} · 옮길 칸이 없는 것 ${c.manual || 0})`, status: 'queued' });
+    enqueue(w, importMessage(dir, review, rel), { chat: it });
+    return { id };
   }
 
   /** 고친 문구를 같은 글 규칙으로 — 임시 사본에서 앞뒤를 견준다(덱 폴더에 쓰지 않음) */
@@ -1189,6 +1331,25 @@ export function startStudio({ project, decksDir = path.join(project, 'decks'), p
       throw fail(400, '내용을 읽지 못했습니다');
     }
   };
+  /** 만드는 중 미리 보기 — 아직 PowerPoint 그림이 없는 장을 지금 deck.yaml에서 바로 그린 SVG(live.js). 디스크에 쓰지 않는다. k=o면 목차 그림 */
+  const sendLive = (res, u) => {
+    const [slug, id, ...rest] = (u.searchParams.get('p') || '').split('/');
+    const dir = path.join(decksDir, slug || '-');
+    const isOutline = u.searchParams.get('k') === 'o'; // 목차 그림 — 아직 구성하지 않은 장(제목 · 부제만)
+    const ok = !rest.length && /^[^./\\][^/\\]*$/.test(slug || '') && /^s\d{2,3}[a-z]?$/.test(id || '') && inside(decksDir, dir) && fs.existsSync(path.join(dir, ...(isOutline ? ['02_story', 'storyline.md'] : ['03_spec', 'deck.yaml'])));
+    let svg = '';
+    try {
+      svg = ok ? (isOutline ? outlineOf(dir) : liveSlides(dir)).get(id)?.svg || '' : '';
+    } catch {}
+    if (!svg) return send(res, 404, { error: '없는 그림입니다' });
+    const body = Buffer.from(svg, 'utf8');
+    res.writeHead(200, {
+      ...HEAD, 'Content-Type': TYPES['.svg'], 'Content-Length': body.length,
+      'Content-Security-Policy': "default-src 'none'; img-src data:; style-src 'unsafe-inline'", // 그림으로만 쓴다
+      'Cache-Control': u.searchParams.get('v') ? 'private, max-age=86400' : 'no-store',
+    });
+    res.end(body);
+  };
   const sendFile = (res, u) => {
     const rel = u.searchParams.get('p') || '';
     const f = rel.startsWith(`${GUIDE_SLUG}/`) ? guideFile(loadGuide(guideDir), rel) || '' : path.join(decksDir, rel);
@@ -1292,6 +1453,7 @@ export function startStudio({ project, decksDir = path.join(project, 'decks'), p
           return;
         }
         if (u.pathname === '/api/file') return sendFile(res, u);
+        if (u.pathname === '/api/live') return sendLive(res, u);
         if (u.pathname === '/api/look') {
           const { lookSvg } = await import('./look.js'); // 엔진 전체가 딸려 오므로 처음 볼 때만
           res.writeHead(200, { ...HEAD, 'Content-Type': 'image/svg+xml; charset=utf-8', 'Cache-Control': 'private, max-age=600' });
@@ -1315,7 +1477,7 @@ export function startStudio({ project, decksDir = path.join(project, 'decks'), p
       if (!origin || !hosts.some((h) => origin === `http://${h}`)) return send(res, 403, { error: '다른 곳에서 온 요청은 받지 않습니다' });
       if (handsOn() && u.pathname !== '/api/permission') return send(res, 409, { error: 'Claude가 브라우저를 움직이는 중이라 받지 않았습니다. 잠깐 뒤에 다시 눌러 주세요.' });
       touch();
-      if (u.pathname === '/api/new' || u.pathname === '/api/brand') {
+      if (u.pathname === '/api/new' || u.pathname === '/api/brand' || u.pathname === '/api/edit/image' || u.pathname === '/api/import') {
         const len = Number(req.headers['content-length']);
         if (Number.isFinite(len) && len > maxBytes + 1024 * 1024) return send(res, 413, { error: `한 번에 ${Math.round(maxBytes / 1024 / 1024)}MB까지 받습니다` });
         let form;
@@ -1326,6 +1488,8 @@ export function startStudio({ project, decksDir = path.join(project, 'decks'), p
           throw fail(big ? 413 : 400, big ? `한 번에 ${Math.round(maxBytes / 1024 / 1024)}MB까지 받습니다` : '올린 내용을 읽지 못했습니다');
         }
         if (u.pathname === '/api/brand') return send(res, 200, await brandOf(form.get('file')));
+        if (u.pathname === '/api/edit/image') return send(res, 200, await editImage(w, form.get('file')));
+        if (u.pathname === '/api/import') return send(res, 200, await importFile(w, form.get('file')));
         return send(res, 200, { ok: true, ...(await createDeck(form)) });
       }
       const body = await readBody(req);
@@ -1334,6 +1498,9 @@ export function startStudio({ project, decksDir = path.join(project, 'decks'), p
       if (u.pathname === '/api/check') return send(res, 200, { notes: checkCopy(w, body) });
       if (u.pathname === '/api/chat') return send(res, 200, { ok: true, ...chat(w, body) });
       if (u.pathname === '/api/pin') return send(res, 200, { ok: true, ...pin(w, body) });
+      if (u.pathname === '/api/edit/preview') return send(res, 200, editPreview(w, body));
+      if (u.pathname === '/api/edit') return send(res, 200, { ok: true, ...edit(w, body) });
+      if (u.pathname === '/api/import/send') return send(res, 200, { ok: true, ...importSend(w, body) });
       if (u.pathname === '/api/fonts') {
         if (!fonts?.folder || !fontNote?.canOpen) return send(res, 409, { error: '열 폴더가 없습니다' });
         open?.(fonts.folder); // 주소가 아니라 서버가 아는 폴더 하나만 연다
@@ -1352,7 +1519,7 @@ export function startStudio({ project, decksDir = path.join(project, 'decks'), p
     } catch (e) {
       const code = Number.isInteger(e.code) && e.code >= 400 && e.code < 600 ? e.code : 500;
       if (code === 500) process.stderr.write(`${nowIso()} ${req.method} ${String(req.url).split('?')[0]} ${e.stack || e.message}\n`);
-      send(res, code, { error: code === 500 ? `처리하지 못했습니다: ${e.message}` : e.message });
+      send(res, code, { error: code === 500 ? `처리하지 못했습니다: ${e.message}` : e.message, ...(e.failed ? { failed: e.failed } : {}) });
     }
   });
 

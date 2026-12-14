@@ -4,13 +4,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import * as yaml from 'js-yaml';
-import { LOOKS, SIZES, loadTokens, readFrontmatter } from './tokens.js';
+import { LOOKS, SIZES, loadTokens, readFrontmatter, genreOf } from './tokens.js';
+import { loadTemplate } from './template.js';
 import { makeGrid } from './grid.js';
 import { commaSplits, loadSpec } from './spec.js';
 import { layoutText, factRefs, plainText } from './text.js';
 import { PATTERNS, slideCharts, slideTables } from './patterns/index.js';
 import { panelSignature, panelsTextOnly } from './patterns/panels.js';
-import { leadLines, NOTE_MAX } from './patterns/common.js';
+import { leadLines } from './patterns/common.js';
 import { factsCheck, FACT_TYPES } from './progress.js';
 import { briefChoices, quickMax } from './intake.js';
 import { checkStepIcons } from './icons.js';
@@ -39,7 +40,7 @@ export const RULES = [
   { id: 'DV-13', on: 'deck.yaml', level: 'error', what: '카드·도식 아이콘: Lucide에 없는 이름 · 일부 항목에만 · 항목끼리 같은 아이콘' },
   { id: 'DS-01', on: 'deck.yaml', level: 'warn', what: '이유 없는 강조 — 카드 · 흐름 · 계단 · 타임라인 · 비교 · 칸 배치에서 강조한 항목을 제목(가리키지 않으면 부제)이 다른 항목보다 더 가리키지 않음(같은 층위 나열에 한 항목만 강조)' },
   { id: 'DS-40', on: 'deck.yaml', level: 'warn', what: '표만 있는 장(강조 행·강조 열·aside·takeaway 없음) · 글 · 목록 칸만 있는 panels(숫자 띠 없음) — 시각 중심 없음(AT-25)' },
-  { id: 'DS-42', on: 'deck.yaml', level: 'warn', what: '글 문단(note)이 장당 2개 초과' },
+  { id: 'DS-42', on: 'deck.yaml', level: 'warn', what: '글 문단(note)이 장당 상한 초과(기본 2 · 교육 장르 3) · 피치 장르의 요점 상자(points). 빌드: 피치 장르 카드 설명 2줄 이상' },
   { id: 'AT-04', on: 'deck.yaml', level: 'warn', what: 'deck.accent가 브리프의 강조색과 다름(강조색은 착수 때 정함)' },
   { id: 'AT-22', on: 'deck.yaml', level: 'error', what: '쓸 수 없는 제목 서체(이 PC에 없거나 600 굵기가 없음)' },
   { id: 'DS-30', on: 'deck.yaml · storyline', level: 'error', what: '부제 줄 수가 한도를 넘음(제목 1줄이면 2줄, 2줄이면 1줄 — DS-12) · 머리(라벨·제목·부제)가 본문 시작선을 침범(엔진 측정)' },
@@ -51,13 +52,13 @@ export const RULES = [
   { id: 'SL-11', on: 'storyline', level: 'warn', what: '본문 장에 목표 없음 · 목표가 소개 · 설명 · 보여 줌으로 끝남 · 근거 사실 8개 초과 · 메모 300자 초과(사실 정합 판단은 02_story/decisions.md)' },
   { id: 'SL-12', on: 'storyline', level: 'warn', what: `본문 장(본문 첫 장 제외)에 잇기 없음 · 잇기 첫 낱말이 관계어(${RELATIONS.join(' · ')})가 아님` },
   { id: 'SL-09', on: 'storyline', level: 'warn', what: '본문 장 수(표지 · 목차 · 간지 · 진술 · 맺음 · 출처 장 제외)가 brief.length(「내외」)와 20% 넘게 다름' },
-  { id: 'DS-34', on: 'deck.yaml', level: 'error', what: 'deck.density · deck.look · 제목 서체가 브리프와 다름' },
+  { id: 'DS-34', on: 'deck.yaml', level: 'error', what: 'deck.density · deck.look · 장르(deck.type · genre) · 제목 서체 · 회사 양식(deck.template)이 브리프와 다름' },
   { id: 'DS-35', on: 'deck.yaml', level: 'warn', what: '출처 위첨자가 숫자 · 부호 · % 뒤, 숫자 · 한 글자 단위 앞, 낱말 가운데, 숫자 + 단위 뒤 문장 중간에 붙음(「6.7²⁻¹」 「18%⁵⁻²」 「PLT⁵⁻¹는」 「9일⁵⁻⁴ 만에」 — 표 칸 제외)' },
   { id: 'SIZE', on: 'deck.yaml', level: 'error', what: 'deck.size가 브리프 size와 다름(슬라이드 크기는 브리프를 따른다)' },
   { id: 'DS-36', on: 'brief.md', level: 'warn', what: 'size a4(출력 · 제출용)인데 mode present(발표형)' },
   { id: 'DS-37', on: 'deck.yaml', level: 'warn', what: '브리프에 로고(brand.logo)가 있는데 deck.logo가 비었음 · deck.logo · logo-dark 파일이 없음' },
   { id: 'DV-09', on: 'deck.yaml', level: 'warn', what: 'deck.citations가 브리프 citations(출처 표기)와 다름 — 비운 deck.citations는 footer로 본다' },
-  { id: 'BRIEF', on: 'brief.md', level: 'error', what: '앞머리 형식(mode · size · research · citations · effort(작업 깊이) · look(모습) · flow(확인 방식) · brand.accent hex · brand.logo 파일(PNG · JPG, 있는 파일) · confidential_terms 목록)' },
+  { id: 'BRIEF', on: 'brief.md', level: 'error', what: '앞머리 형식(mode · size · research · citations · effort(작업 깊이) · look(모습) · flow(확인 방식) · brand.accent hex · brand.logo 파일(PNG · JPG, 있는 파일) · brand.template 파일 · confidential_terms 목록)' },
 ];
 
 const SKELETON = { minBody: 8, maxShare: 0.25, maxBand: 0.3 }; // AT-26 기준 — DESIGN.md AT-26과 같다
@@ -177,12 +178,13 @@ function lintSpec(file, add) {
   const deck = deckOf(file);
   let tokens;
   try {
-    tokens = loadTokens({ deck: spec.deck });
+    tokens = loadTokens({ deck: spec.deck, template: loadTemplate(deck, spec.deck.template) });
   } catch (e) {
     add('error', 'AT-22', 'deck', e.message);
     return;
   }
   const grid = makeGrid(tokens);
+  const G = tokens.fm.genre; // 장르(design/genres) — 글 문단 상한 · 요점 상자
   const facts = factMap(deck);
   const brief = deck ? briefOf(deck) : null;
   const briefAccent = brief?.brand?.accent ? String(brief.brand.accent).replace('#', '').toUpperCase() : '';
@@ -194,9 +196,12 @@ function lintSpec(file, add) {
   if (brief && briefDensity !== deckDensity) add('error', 'DS-34', 'deck.density', `deck.density ${deckDensity} ≠ 브리프 density ${briefDensity} — 브리프를 따릅니다`);
   const briefFont = String(brief?.brand?.display_font || '').trim();
   if (briefFont && !spec.deck.fonts?.display) add('warn', 'DS-34', 'deck.fonts', `브리프 제목 서체(${briefFont})가 deck.fonts.display에 없습니다 — fonts: { display: ${briefFont} }`);
+  if (brief?.type && genreOf({ type: String(brief.type) }) !== genreOf(spec.deck)) add('error', 'DS-34', 'deck.type', `장르 ${genreOf(spec.deck)} ≠ 브리프 type ${brief.type}의 장르 ${genreOf({ type: String(brief.type) })} — deck.type을 브리프 type으로 옮깁니다`);
   if (brief && (brief.look || 'base') !== (spec.deck.look || 'base')) add('error', 'DS-34', 'deck.look', `deck.look ${spec.deck.look || 'base'} ≠ 브리프 look ${brief.look || 'base'} — 브리프를 따릅니다`);
+  const briefTpl = String(brief?.brand?.template || '').trim();
+  if (brief && briefTpl !== String(spec.deck.template || '').trim()) add('error', 'DS-34', 'deck.template', briefTpl ? `브리프의 회사 양식(${briefTpl})이 deck.template에 없습니다 — deck: { template: ${briefTpl} }` : `deck.template ${spec.deck.template}이 브리프에 없습니다 — 브리프 brand.template부터 적습니다(bin/deck template)`);
   // DS-37 로고: 브리프 로고는 deck.logo로(표지 · 맺음 장)
-  if (brief?.brand?.logo && !spec.deck.logo) add('warn', 'DS-37', 'deck.logo', `브리프 로고(${brief.brand.logo})가 있는데 deck.logo가 비었습니다 — 표지 · 맺음 장에 로고가 빠집니다`);
+  if (brief?.brand?.logo && !spec.deck.logo && !briefTpl) add('warn', 'DS-37', 'deck.logo', `브리프 로고(${brief.brand.logo})가 있는데 deck.logo가 비었습니다 — 표지 · 맺음 장에 로고가 빠집니다`);
   for (const k of ['logo', 'logo-dark']) {
     const f = spec.deck[k];
     if (f && deck && !fs.existsSync(path.isAbsolute(f) ? f : path.join(deck, f))) add('warn', 'DS-37', `deck.${k}`, `로고 파일이 없습니다: ${f} — 덱 폴더 기준 경로(00_inbox/…)`);
@@ -288,7 +293,8 @@ function lintSpec(file, add) {
       if (!lifted) add('warn', 'DS-40', s.id, '표만 있는 장 — 강조 행(strong) · 강조 열(columns[].highlight) · 옆 숫자(aside) · 핵심 문장 띠(takeaway)로 핵심 값을 끌어냅니다');
     }
     if (s.pattern === 'panels' && s.panels && panelsTextOnly(s) && !s.kpis) add('warn', 'DS-40', s.id, '글 · 목록 칸만 있는 칸 배치 — 숫자 띠(kpis) · 표 · 차트 · 흐름 · 작은 카드 칸 가운데 하나로 시각 중심을 만듭니다');
-    if (Array.isArray(s.note) && s.note.length > NOTE_MAX) add('warn', 'DS-42', at('note'), `글 문단 ${s.note.length}개 — ${NOTE_MAX}개까지. 숫자는 카드·차트로 꺼내고, 남는 설명은 발표형이면 notes로 · 읽기형이면 장을 나눕니다`);
+    if (Array.isArray(s.note) && s.note.length > G['note-max']) add('warn', 'DS-42', at('note'), `글 문단 ${s.note.length}개 — ${G['note-max']}개까지. 숫자는 카드·차트로 꺼내고, 남는 설명은 발표형이면 notes로 · 읽기형이면 장을 나눕니다`);
+    if (s.points && !G.points) add('warn', 'DS-42', at('points'), `${tokens.genre === 'pitch' ? '피치 덱은' : '이 장르는'} 한 장 한 메시지 — 요점 상자 대신 할 말은 발표자 노트(notes)로 옮깁니다`);
     // 숫자 띠(DS-45): 실적 · 비율 · 규모만 — 단계 수 · 연도는 띠 값이 아니다. 띠는 4장 이상 잇지 않는다
     if (Array.isArray(s.kpis)) {
       s.kpis.forEach((k, i) => {
@@ -560,6 +566,8 @@ function lintBrief(file, add) {
     if (!/\.(png|jpe?g)$/i.test(String(logo))) add('error', 'BRIEF', 'brief.brand.logo', `PNG · JPG 파일이어야 합니다: ${logo}`);
     else if (!fs.existsSync(path.resolve(path.dirname(file), String(logo)))) add('error', 'BRIEF', 'brief.brand.logo', `파일이 없습니다: ${logo} — 덱 폴더 기준 경로(00_inbox/…)`);
   }
+  const tpl = b.brand?.template;
+  if (tpl && !fs.existsSync(path.resolve(path.dirname(file), String(tpl)))) add('error', 'BRIEF', 'brief.brand.template', `파일이 없습니다: ${tpl} — bin/deck template <회사 PPTX> <덱>이 brand/template.yaml을 만듭니다`);
   if (String(b.size) === 'a4' && b.mode === 'present') add('warn', 'DS-36', 'brief.mode', 'A4 가로는 출력 · 제출용입니다 — 화면 발표가 아니면 read(읽기형)로. 발표형은 글이 적고 커서 종이에서 비어 보입니다');
 }
 

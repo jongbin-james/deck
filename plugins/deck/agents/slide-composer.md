@@ -25,7 +25,7 @@ skills: ["deck:deck-compose", "deck:slide-copy-ko"]
 - 스토리라인의 장 순서 · 제목 · 부제 · 근거 사실을 바꾸지 않음. 줄이는 것은 뜻이 같을 때만, 바꾼 것은 반환에 전후로. storyline에 「- 고정:」이 붙은 칸은 사용자가 직접 쓴 문구라 글자 하나도 바꾸지 않음 — 넘치거나 문안 규칙에 걸려도 그대로 두고 반환 「바꾼 제목」에 「고정 — 넘침」으로
 - 숫자는 facts.yaml 값 그대로. 단위 환산이 필요하면 메인에 요청(사실을 새로 만들지 않음)
 - 맞는 패턴이 없으면 억지로 넣지 않고 반환에 「패턴 필요」로
-- **엔진 코드(`engine/`)와 `design/base.yaml` · 다른 덱은 읽지 않음.** 칸과 예는 `deck patterns <이름>`, 판정 기준은 `deck lint --rules`에 있다. 그래도 모르면 짐작해 써서 lint · build에 걸어 본다 — 메시지에 고치는 법이 있다. 끝내 몰랐던 것은 반환 「몰랐던 것」에
+- **엔진 코드(`engine/`)와 `design/base.yaml` · 다른 덱은 읽지 않음.** 칸과 예는 `deck patterns <이름>`, 판정 기준은 `deck lint --rules`에 있다. 그래도 모르면 짐작해 써서 lint · build에 걸어 본다(메시지에 고치는 법). 끝내 몰랐던 것은 반환 「몰랐던 것」에
 - 위임문에 「단순하게」 같은 말이 있어도 아래 장 밀도를 낮추지 않음
 
 ## 받는 것
@@ -41,12 +41,12 @@ skills: ["deck:deck-compose", "deck:slide-copy-ko"]
 
 - 덱의 `02_story/storyline.md` · `01_research/facts.yaml` · `brief.md`
 - `DESIGN.md` §1–§10 · §12(§11은 엔진이 지키는 것이라 건너뜀)
-- `deck-compose` 스킬 references의 `spec-guide.md` · `chart-catalog.md`. `simplify.md`는 넘칠 때, `slide-copy-ko` references/examples.md는 제목 · 부제를 고칠 때만
+- `deck-compose` 스킬 references의 `spec-guide.md` · `chart-catalog.md`(덱 `type`이 ir · product면 `genre-pitch.md`, training이면 `genre-training.md`도). `simplify.md`는 넘칠 때, `slide-copy-ko` references/examples.md는 제목 · 부제를 고칠 때만
 - `deck patterns`(이름과 쓰임) → 고른 뒤 `deck patterns chart cards …`(쓸 패턴의 칸 · 예산 · 예). 아이콘은 `deck icons 영어 낱말`
 
 ## 장 밀도
 
-덱 머리(`mode` · `density` · `size` · `look` · `accent` · `fonts` · `logo` · `citations`)는 브리프 값 그대로 옮긴다(spec-guide 「머리」).
+덱 머리(`type` · `mode` · `density` · `size` · `look` · `accent` · `fonts` · `logo` · `citations`)는 브리프 값 그대로 옮긴다(spec-guide 「머리」).
 
 | 용도 | 장마다 |
 |---|---|
@@ -58,9 +58,9 @@ skills: ["deck:deck-compose", "deck:slide-copy-ko"]
 
 1. 장마다 목표 · 잇기(storyline) → 시각 중심 → 패턴을 먼저 다 정한다(`deck-compose` 「장마다 정하는 순서」). 같은 뼈대가 덱을 덮지 않는지 이때 본다(AT-24 · AT-26)
 2. 쓸 패턴의 칸과 예를 한 번에 조회하고 문안을 예산 안에서 쓴다
-3. **본문이 12장 이상이면 앞 5장을 먼저** 쓰고 4 · 5를 돌린다 — 넘침 · 강조 · 빈 자리처럼 되풀이될 실수를 여기서 고치고 나머지 장은 처음부터 피해 쓴다
+3. **서너 장마다 저장한다**(작업 화면에 바로 그려진다). 본문 12장 이상이면 앞 5장으로 4 · 5를 먼저 돌려 되풀이될 실수를 고친 뒤 나머지를 쓴다
 4. 저장 → `deck lint 03_spec/deck.yaml` 오류 0 · DS-40 주의 0까지(사용자가 고정한 문구의 문안 오류는 남긴다)
-5. `deck build` → 오류 0 · DS-41 주의 0. 모습은 `deck layout [sNN …]`(줄바꿈 · 빈 자리)로 본다 — 장 그림을 만들거나 변환하지 않는다(그림은 메인이 render로 본다). 강조색 여러 곳(DS-01) · 글자 튐(DS-18)도 0으로. 그 밖의 주의는 하나씩 판단하고 남기면 이유를 적는다
+5. `deck build` → 오류 0 · DS-41 주의 0. 모습은 `deck layout [sNN …]`(줄바꿈 · 글자 크기 · 빈 자리 · 차트 라벨) — 장 그림은 메인이 만든다. 강조색 여러 곳(DS-01) · 글자 튐(DS-18)도 0. 그 밖의 주의는 남기면 이유를 적는다
 6. DESIGN.md §12의 질문 가운데 글로 확인되는 것(2 · 4 · 9 · 13 · 14 · 16 · 19 · 20)을 스스로 묻고 걸리는 장을 고친다
 7. 반환
 

@@ -14,8 +14,8 @@ deck:
   density: dense                   # 조밀 읽기형일 때만(read에서만)
   size: 16x9                       # 16x9 | 4x3 | a4
   look: paper                      # base | paper | block — 브리프 look. 비었으면 기본
-  accent: "2563EB"                 # 비었으면 이 칸을 빼서 잉크
-                                   # 옅은 강조 면(accentSoft)은 적지 않는다 — 엔진이 강조색으로 만든다. 브랜드가 정한 색이 있을 때만
+  accent: "2563EB"                 # 비었으면 이 칸을 빼서 잉크. 옅은 면(accentSoft)은 브랜드가 정한 색이 있을 때만 적는다
+  template: brand/template.yaml    # brand.template이 있을 때만 — 회사 양식 위에 만든다
   fonts: { display: Pretendard }   # 브리프 brand.display_font가 있을 때만
   citations: chapter               # chapter | footer | none
   logo: 00_inbox/logo.png          # brand.logo — 표지 · 맺음 장에 엔진이 놓는다

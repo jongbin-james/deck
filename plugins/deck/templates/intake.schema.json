@@ -76,6 +76,7 @@
       "hint": "브랜드 색이 있으면 hex로 — 채팅에서는 주제에 맞는 후보 3개 + 무채색 + 직접 입력"
     },
     { "key": "brand.display_font", "label": "제목 서체", "type": "text", "required": false, "round": 0, "section": "detail", "hint": "비우면 Pretendard — 회사 PPTX에서 찾은 서체를 쓸 때만" },
+    { "key": "brand.template", "label": "회사 양식", "type": "file", "required": false, "round": 0, "section": "basic", "accept": [".pptx"], "hint": "회사 PPTX의 바탕 · 로고 · 머리글 · 바닥글 · 제목 자리를 그대로 쓰고 그 위에 만듭니다. 쓰지 않으면 색 · 서체 · 로고만 가져옵니다." },
     { "key": "brand.logo", "label": "로고", "type": "file", "required": false, "round": 2, "section": "basic", "accept": [".png", ".jpg", ".jpeg"], "brief": "inbox", "hint": "표지와 맺음 장에 들어갑니다. 배경이 투명한 PNG가 가장 깔끔합니다." },
     { "key": "audience", "label": "청중", "type": "text", "required": false, "round": 2, "section": "detail", "ask_if": "not_inferable", "placeholder": "예: 고객사 물류팀장 · 구매 담당" },
     { "key": "decision", "label": "원하는 결정", "type": "text", "required": false, "round": 2, "section": "detail", "ask_if": "not_inferable", "placeholder": "예: 다음 달 시범 운영 합의" },

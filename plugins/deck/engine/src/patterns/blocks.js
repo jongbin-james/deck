@@ -8,7 +8,7 @@ import { checkStepIcons } from '../icons.js';
 import { valueTokens, valueWidth, valueUnit, labelParas } from './value.js';
 import { isNumericCell } from '../tables.js';
 
-const noteSchema = { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 2 };
+const noteSchema = { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 3 }; // 장르 상한(genre.note-max — 기본 2, 교육 3)은 린트가 알린다(DS-42)
 const valueSchema = { type: ['string', 'number'] };
 const cardItemSchema = {
   type: 'object',
@@ -82,6 +82,12 @@ function drawCard(ctx, id, box, it, opts) {
   const bottom = box.y + box.h - C.pad;
   // 이름 줄은 숫자 · 아이콘 바로 아래에서 시작한다 — 같은 묶음 카드는 숫자 · 아이콘 높이가 같으므로 이름 줄도 한 선에 선다
   els.push(text(ctx, `${id}.text`, 'body', { x, y, w: iw, h: bottom - y }, cardParas(ctx, it, hero), { valign: 'top' }));
+  // 장르가 카드 설명 줄 수를 정하면(피치 1줄) 넘을 때 알린다
+  const maxDesc = tokens.fm.genre['card-desc-lines'];
+  if (maxDesc && it.desc) {
+    const lines = layoutText(tokens, { role: 'body', paras: [it.desc], w: iw }).lines;
+    if (lines > maxDesc) ctx.issue('warn', `${id}.text`, `카드 설명이 ${lines}줄입니다 — 이 장르는 ${maxDesc}줄까지. 한 가지만 남기고 나머지는 발표자 노트로`, 'DS-42');
+  }
   return els;
 }
 
@@ -429,7 +435,7 @@ export const timeline = {
       spanRows[r].push(sp);
       sp.row = r;
     }
-    const spanH = bodyLS + 12;
+    const spanH = bodyLS + tokens.fm.diagram['span-pad'];
     const spansBlock = spanRows.length ? spanRows.length * (spanH + 8) + 8 : 0;
     const pad = C.pad - 4;
     const textH = Math.max(...t.items.map((it, i) => layoutText(tokens, { role: 'body', paras: parasOf(it, t.highlight === i), w: textW - 2 * pad }).height)) + 2 * pad;
@@ -497,7 +503,7 @@ export const merge = {
     const els = [];
     const srcW = grid.span(0, 3).w;
     const tgtW = grid.span(0, 3).w;
-    const gapW = 48;
+    const gapW = tokens.fm.diagram['merge-gap'];
     const xT = a.x + srcW + gapW;
     const xR = xT + tgtW + gapW;
     const resW = a.x + a.w - xR;

@@ -8,7 +8,7 @@
     "node": ">=20"
   },
   "scripts": {
-    "test": "node --test 'test/*.test.js'"
+    "test": "node src/testrun.js"
   },
   "dependencies": {
     "@xmldom/xmldom": "0.9.12",
@@ -20,6 +20,7 @@
     "jszip": "3.10.2",
     "lucide": "1.87.0",
     "pptxgenjs": "4.0.1",
-    "svgpath": "2.6.0"
+    "svgpath": "2.6.0",
+    "yaml": "2.9.1"
   }
 }

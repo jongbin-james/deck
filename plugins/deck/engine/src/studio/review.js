@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { reviewItems } from '../progress.js';
+import { opsSummary } from '../edit.js';
 
 const cut = (s, n) => (s.length > n ? `${s.slice(0, n)} …(나머지는 파일에)` : s);
 
@@ -44,16 +45,36 @@ export function storyAnswer(dir, review, rel, counts) {
 
 export function draftAnswer(dir, review, rel) {
   const n = review.comments.length + (review.overall ? 1 : 0);
-  const k = review.edits?.length || 0;
-  const apply = k ? `사용자가 시안 화면에서 제목 · 부제를 직접 고쳤습니다(${k}장). 먼저 deck draft apply ${rel} 로 목차와 deck.yaml에 그대로 옮깁니다(손으로 옮기지 않음). 그 문구는 사용자 것이라 바꾸지 않습니다.` : '';
+  const k = review.ops?.length || 0;
+  const what = k ? opsSummary(review.ops) : '';
+  const apply = k ? `사용자가 시안 화면에서 직접 고쳤습니다(${what}). 먼저 deck draft apply ${rel} 로 deck.yaml과 목차에 그대로 옮깁니다(손으로 옮기지 않음). 고친 글은 사용자 것이라 바꾸지 않습니다.` : '';
   if (k && review.action !== 'comments') {
     return {
-      answer: `제목 · 부제 ${k}장을 고쳤습니다. 고친 대로 마무리해 주세요`,
-      context: [apply, '옮긴 뒤 deck render로 다시 그립니다. 넘치거나 겹치는 장이 없으면 deck snapshot으로 새 판을 고정하고, 같은 시안을 다시 묻지 말고 승인을 남긴 뒤(deck done 4 --confirm "사용자가 제목을 고쳐 승인", 이미 5단계면 deck reopen 4 뒤에) deck finalize까지 이어서 한 다음 「최종본 확인」을 묻습니다.', '넘치는 장이 있으면 문구를 고치지 말고 줄인 안을 AskUserQuestion으로 보여 줍니다.'].join('\n\n'),
+      answer: `직접 고쳤습니다(${what}). 고친 대로 반영해 주세요`,
+      context: [apply, '옮긴 뒤 deck render로 다시 그립니다. 넘치거나 겹치는 장이 없으면 deck snapshot으로 새 판을 고정하고 「시안 확인」을 다시 묻습니다 — 화면에서 본 것은 어림 그림이라 실제 그림으로 한 번 더 확인받습니다(질문에 무엇이 바뀌었는지 한 줄).', '넘치는 장이 있으면 사용자가 고친 글을 바꾸지 말고 줄인 안을 AskUserQuestion으로 보여 줍니다.'].join('\n\n'),
     };
   }
-  if (review.action === 'comments') return { answer: `의견 ${n}개를 남겼습니다${k ? '(직접 고친 제목도 있음)' : ''}`, context: [...(apply ? [apply] : []), `${review.version} 시안 의견 ${n}개(${rel}):\n${commentLines(dir, review)}`, importHint(rel, n), '모두 반영해 새 판을 고정한 뒤 「시안 확인」을 다시 묻습니다.'].join('\n\n') };
+  if (review.action === 'comments') return { answer: `의견 ${n}개를 남겼습니다${k ? '(직접 고친 곳도 있음)' : ''}`, context: [...(apply ? [apply] : []), `${review.version} 시안 의견 ${n}개(${rel}):\n${commentLines(dir, review)}`, importHint(rel, n), '모두 반영해 새 판을 고정한 뒤 「시안 확인」을 다시 묻습니다.'].join('\n\n') };
   return { answer: '승인합니다. 마무리해 주세요', context: `${review.version} 시안을 승인했습니다. 승인을 남기고(deck done 4 --confirm "…", 이미 5단계면 생략) deck finalize까지 이어서 한 뒤 「최종본 확인」을 묻습니다.` };
+}
+
+/** 확인 질문 밖에서(작업 중 · 완성본 보기) 화면으로 직접 고친 것 → Claude에게 바로 전할 말 */
+export function editMessage(dir, review, rel) {
+  return [
+    `덱 decks/${path.basename(dir)}를 사용자가 작업 화면에서 직접 고쳤습니다(${rel}, ${opsSummary(review.ops)}).`,
+    `바로 반영합니다 — deck edit apply ${rel} 로 deck.yaml과 목차에 그대로 옮기고(손으로 옮기지 않음, 고친 글은 사용자 것이라 바꾸지 않음) deck render로 다시 그립니다. 승인한 시안을 고친 것이면 deck reopen 4 --reason "사용자가 화면에서 직접 고침" 뒤에 옮기고, 새 판을 고정해 「시안 확인」을 다시 묻습니다. 옮기지 못한 것이 있으면 무엇이 왜 안 됐는지 쉬운 말로 알립니다.`,
+  ].join('\n');
+}
+
+/** PowerPoint에서 고친 파일을 올렸다 → Claude에게 전할 말 */
+export function importMessage(dir, review, rel) {
+  const c = review.counts || {};
+  return [
+    `덱 decks/${path.basename(dir)}의 ${review.base} 판을 사용자가 PowerPoint에서 고쳐 작업 화면에 올렸습니다(${review.file}, 기록 ${rel} — 바로 옮길 것 ${c.auto || 0}건 · 확인이 필요한 것 ${c.ask || 0}건 · 원본에 옮길 칸이 없는 것 ${c.manual || 0}건).`,
+    `바로 반영합니다 — deck import apply ${rel} 로 옮길 수 있는 것을 deck.yaml과 목차에 옮기고(손으로 옮기지 않음, 고친 글은 사용자 것이라 바꾸지 않음), 피드백으로 적힌 것은 deck-feedback 차례로 반영합니다. 승인한 시안을 고친 것이면 deck reopen 4 --reason "사용자가 PowerPoint에서 고침" 뒤에 옮깁니다.`,
+    c.manual ? '원본에 옮길 칸이 없는 것(자리 · 서식 · 새 개체)은 명령이 알려 주는 세 가지 가운데 사용자가 고르게 AskUserQuestion으로 묻습니다 — 무엇을 고쳤는지 쉬운 말로 적고, 「틀에 맞게 다시 반영 (권장)」 · 「고친 파일을 그대로 최종본으로」 · 「반영하지 않음」.' : '',
+    '끝나면 deck render로 다시 그리고 새 판을 고정해 「시안 확인」을 다시 묻습니다.',
+  ].filter(Boolean).join('\n');
 }
 
 export function finalAnswer(dir, review, rel) {

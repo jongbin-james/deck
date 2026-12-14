@@ -8,6 +8,9 @@
 // 4. 언어: lang="en-US" → ko-KR. ea·cs의 중국어 charset 힌트 제거.
 // 5. 아이콘(이름이 「….iconN」 또는 카드 안 「….icon」인 사용자 도형): 선 끝·꺾임을 둥글게 — Lucide 원본 모양, 「h.01」 점이 보이게.
 // 6. 그림 설명(descr): pptxgenjs는 설명이 없으면 그림 파일의 전체 경로를 적는다(빈 값을 줘도 같다) — 받은 사람에게 폴더 · 계정 이름이 보이므로 비운다.
+// 7. 제목 개체 이름: pptxgenjs는 제목 자리(placeholder)에 준 이름을 버리고 「Text 0」으로 적는다 → 요소 이름(sNN.title)으로.
+//    실제 줄 검사(check ④)와 PowerPoint에서 고친 파일 되읽기가 이름으로 개체를 찾는다.
+// 8. 판 표식: 문서 사용자 속성(docProps/custom.xml)에 빌드 시각 · 원본 지문 — 고친 파일이 어느 판에서 나왔는지 안다(PowerPoint가 다시 저장해도 남는다).
 import fs from 'node:fs';
 import JSZip from 'jszip';
 import { DOMParser, XMLSerializer } from '@xmldom/xmldom';
@@ -128,6 +131,34 @@ function patchIconStrokes(doc) {
   return n;
 }
 
+/** 제목 자리(placeholder type title · ctrTitle)의 개체 이름을 요소 이름으로. 반환: 바꿨는가 */
+function patchTitleName(doc, name) {
+  const sps = doc.getElementsByTagNameNS(P_NS, 'sp');
+  for (let i = 0; i < sps.length; i++) {
+    const ph = sps.item(i).getElementsByTagNameNS(P_NS, 'ph').item(0);
+    if (!ph || !['title', 'ctrTitle'].includes(ph.getAttribute('type'))) continue;
+    const cNvPr = sps.item(i).getElementsByTagNameNS(P_NS, 'cNvPr').item(0);
+    if (!cNvPr || cNvPr.getAttribute('name') === name) return false;
+    cNvPr.setAttribute('name', name);
+    return true;
+  }
+  return false;
+}
+
+const xmlEsc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const CUSTOM_PART = 'docProps/custom.xml';
+const CUSTOM_TYPE = 'application/vnd.openxmlformats-officedocument.custom-properties+xml';
+const CUSTOM_REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/custom-properties';
+/** 문서 사용자 속성(글 값)을 적는다 — 파트 · 내용 형식 · 관계까지. props = { 이름: 값 } */
+async function writeCustomProps(zip, props) {
+  const items = Object.entries(props).map(([k, v], i) => `<property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="${i + 2}" name="${xmlEsc(k)}"><vt:lpwstr>${xmlEsc(v)}</vt:lpwstr></property>`).join('');
+  zip.file(CUSTOM_PART, `${DECL}\r\n<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/custom-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes">${items}</Properties>`, { createFolders: false });
+  const types = await zip.file('[Content_Types].xml').async('string');
+  if (!types.includes(`/${CUSTOM_PART}`)) zip.file('[Content_Types].xml', types.replace('</Types>', `<Override PartName="/${CUSTOM_PART}" ContentType="${CUSTOM_TYPE}"/></Types>`), { createFolders: false });
+  const rels = await zip.file('_rels/.rels').async('string');
+  if (!rels.includes(CUSTOM_REL)) zip.file('_rels/.rels', rels.replace('</Relationships>', `<Relationship Id="rIdDeckProps" Type="${CUSTOM_REL}" Target="${CUSTOM_PART}"/></Relationships>`), { createFolders: false });
+}
+
 /** 테마 major/minor 글꼴: latin·ea·Hang 스크립트를 지정 서체로 */
 function patchThemeFonts(doc, fonts) {
   const targets = { majorFont: fonts.major, minorFont: fonts.minor };
@@ -150,11 +181,11 @@ const CHART = /^ppt\/charts\/chart\d+\.xml$/;
 
 /**
  * pptxPath를 읽어 고친 뒤 outPath(기본은 같은 파일)에 쓴다.
- * opts = { fonts: { major, minor }, lang = 'ko-KR', eaLnBrk = true }
+ * opts = { fonts: { major, minor }, lang = 'ko-KR', eaLnBrk = true, titles: [장 순서대로 제목 개체 이름 | null], props: { 사용자 속성 } }
  * 반환: 바꾼 파트 목록
  */
 export async function postProcess(pptxPath, opts = {}) {
-  const { outPath = pptxPath, fonts = {}, lang = 'ko-KR', eaLnBrk = true } = opts;
+  const { outPath = pptxPath, fonts = {}, lang = 'ko-KR', eaLnBrk = true, titles = [], props = null } = opts;
   const zip = await JSZip.loadAsync(fs.readFileSync(pptxPath), { createFolders: false });
   const changed = [];
   // ZIP 폴더 항목 제거 — 클라우드 공동 편집에서 열리지 않는 원인(공식 validate.py 경고).
@@ -179,6 +210,8 @@ export async function postProcess(pptxPath, opts = {}) {
       const doc = parse(xml);
       if (isContentSlide && eaLnBrk) patchParagraphs(doc);
       if (isContentSlide) patchIconStrokes(doc);
+      const titleName = isContentSlide && titles[Number(name.match(/slide(\d+)\.xml$/)[1]) - 1];
+      if (titleName) patchTitleName(doc, titleName);
       if (isChart) patchChartFonts(doc);
       if (isTheme) patchThemeFonts(doc, fonts);
       xml = serialize(doc, original);
@@ -187,6 +220,10 @@ export async function postProcess(pptxPath, opts = {}) {
       zip.file(name, xml, { createFolders: false });
       changed.push(name);
     }
+  }
+  if (props && Object.keys(props).length) {
+    await writeCustomProps(zip, props);
+    changed.push(CUSTOM_PART);
   }
   const buf = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE', compressionOptions: { level: 6 } });
   fs.writeFileSync(outPath, buf);

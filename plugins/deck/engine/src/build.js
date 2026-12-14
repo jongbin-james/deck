@@ -1,16 +1,20 @@
 // deck.yaml → PPTX + layout.json + issues.json
 // 1차: 패턴이 요소(pt 상자)를 계산(출처 장은 덱 전체 출처가 모인 뒤 2차에서)
 // 2차: pptxgenjs로 그리기 → XML 후처리 → 테마 색 → 차트 계열별 라벨
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { loadTokens } from './tokens.js';
+import { loadTemplate } from './template.js';
+import { applyTemplate, MASTER_ROLE } from './post/template.js';
 import { makeGrid, withContentTop } from './grid.js';
 import { checkSpec, loadSpec } from './spec.js';
 import { loadFacts, footnoteTracker, silentTracker, chapterRegistry, chapterOf } from './facts.js';
 import { sourcePages, sourcesTop } from './patterns/people.js';
-import { PATTERNS, slideCharts } from './patterns/index.js';
-import { chartAccent } from './charts.js';
+import { PATTERNS, slideCharts, slideTables } from './patterns/index.js';
+import { attachSources } from './srcmap.js';
+import { chartAccent, autoFormat, formatValue } from './charts.js';
 import { header, footer, area, deckContentTop } from './patterns/common.js';
 import { bottomSlots, kpiStrip } from './patterns/blocks.js';
 import { createPresentation, renderElements } from './render.js';
@@ -23,7 +27,7 @@ const { applyTheme } = require('../vendor/anthropic-pptx/apply_theme.js');
 
 const r1 = (v) => Math.round(v * 10) / 10;
 
-function summarize(el) {
+function summarize(el, foot) {
   const o = { id: el.id, kind: el.kind };
   if (el.kind === 'line') o.box = [r1(Math.min(el.x1, el.x2)), r1(Math.min(el.y1, el.y2)), r1(Math.abs(el.x2 - el.x1)), r1(Math.abs(el.y2 - el.y1))];
   else o.box = [r1(el.x), r1(el.y), r1(el.w), r1(el.h)];
@@ -43,13 +47,25 @@ function summarize(el) {
     if (el.balance) o.fixedBreaks = true;
     if (el.placeholder) o.placeholder = el.placeholder;
     if (el.inset) o.inset = el.inset;
+    // 문단마다 붙은 출처 — 「F-106 → 1-6」(장에 찍힌 번호). deck layout이 보여 준다(PPTX를 풀어 번호를 확인하지 않게)
+    const cites = el.layout.paras.map((p) => [...new Set(p.runs.filter((r) => r.fact).map((r) => r.fact))].map((id) => [id, foot?.ref(id) ?? null]));
+    if (cites.some((c) => c.length)) o.cites = cites;
   }
   if (el.kind !== 'text' && el.fill) o.fill = el.fill; // 색 토큰 이름(또는 hex)
   if (el.decor) o.decor = true; // 강조 칸 면 — 빈칸 검사(DS-41) · 안전 영역 여유
+  if (el.bleed) o.bleed = true; // 슬라이드 가장자리까지 가는 면 · 사진 — 안전 영역 검사에서 뺀다
+  if (el.alpha != null) o.alpha = el.alpha;
   if (el.face) o.face = true; // 글을 담는 면(카드 · 칸 숫자 · 결과 카드) — 속 빈 면 검사(DS-46)
   if (el.kind === 'icon') o.icon = el.name;
-  if (el.kind === 'chart') o.chart = { type: el.chart.type, categories: el.chart.categories.length, series: el.chart.series.length, ...(el.chart.highlight != null ? { highlight: el.chart.highlight } : {}) };
+  if (el.kind === 'chart') {
+    // 라벨이 찍힐 숫자 형식과 첫 계열의 보기 값 — 차트 숫자 표기를 PPTX를 풀지 않고 확인한다(charts.js와 같은 규칙: 계열 하나면 그 계열 format)
+    const c = el.chart;
+    const format = c.type === 'waterfall' ? c.format || autoFormat([c.series[0].values]) : (c.series.length === 1 && c.series[0].format) || c.format || autoFormat(c.series.map((x) => x.values));
+    const sample = (c.series[0]?.values || []).slice(0, 4).map((v) => (v == null ? '' : formatValue(v, c.series[0].format || format)));
+    o.chart = { type: c.type, categories: c.categories.length, series: c.series.length, ...(c.highlight != null ? { highlight: c.highlight } : {}), format, sample };
+  }
   if (el.plot) o.plot = el.plot; // 도형 차트(DV-14): 그린 값 — check가 스펙과 대조
+  if (el.src) o.src = el.src; // 원본 칸(srcmap.js) — 글은 문단마다 경로, 표는 칸마다, 차트는 차트 칸
   if (el.kind === 'table') {
     o.table = { rows: el.args.rows.length, cols: el.args.colW.length };
     // 칸마다 예측 줄(머리 행 포함) — check ④가 PowerPoint 실제 줄과 대조(backlog #45 · #47)
@@ -172,9 +188,10 @@ function emptyBelow(ctx, s, body, full) {
     reach = Math.max(reach, b);
   }
   if (full.bottom - reach > best.gap) best = { gap: full.bottom - reach, at: 'below' };
-  if (best.gap > full.h / 3) {
+  const part = ctx.tokens.fm.genre['empty-part'];
+  if (best.gap > full.h / part) {
     const where = { above: '본문 위', between: '본문 가운데', below: '본문 아래' }[best.at];
-    ctx.issue('warn', s.id, `${where} ${best.gap.toFixed(0)}pt가 비었습니다(본문 높이 ${full.h.toFixed(0)}pt의 3분의 1 초과) — ${FILL_HINT}`, 'DS-41');
+    ctx.issue('warn', s.id, `${where} ${best.gap.toFixed(0)}pt가 비었습니다(본문 높이 ${full.h.toFixed(0)}pt의 ${part === 2 ? '절반' : part === 3 ? '3분의 1' : `1/${part}`} 초과) — ${FILL_HINT}`, 'DS-41');
   }
 }
 
@@ -216,7 +233,7 @@ function dress(ctx, pat, s, els, headBottom) {
   }
   if (pageRule && !els.some((el) => el.bleed)) {
     const y = grid.titleY - grid.labelGap - tokens.style('caption').lineSpacing - grid.labelGap;
-    els.unshift({ kind: 'line', id: `${s.id}.page-rule`, x1: grid.mx, y1: y, x2: grid.W - grid.mx, y2: y, color: pageRule.color, width: pageRule.width, decor: true, chrome: true });
+    els.unshift({ kind: 'line', id: `${s.id}.page-rule`, x1: grid.mx, y1: y, x2: grid.right, y2: y, color: pageRule.color, width: pageRule.width, decor: true, chrome: true });
   }
   return els;
 }
@@ -260,6 +277,7 @@ function buildSlide(base, s) {
   const sizes = new Set();
   for (const el of els) if (el.kind === 'text' && el.role !== 'source' && !el.chrome) for (const p of el.layout.paras) sizes.add(p.style.size);
   if (sizes.size > 4) ctx.issue('error', s.id, `글자 크기 ${sizes.size}단계(${[...sizes].join('·')}pt) > 4(DS-10)`, 'DS-10');
+  attachSources(s, els, { charts: slideCharts(s), tables: slideTables(s) });
   return { s, pat, els: dress(ctx, pat, s, els, headBottom), master: pat.master(s, base.tokens), foot: ctx.foot };
 }
 
@@ -267,12 +285,53 @@ function buildSlide(base, s) {
  * 장마다 요소를 계산한다(파일은 쓰지 않는다) — build는 PPTX로, 미리보기(preview/svg.js)는 SVG로 그린다.
  * opts = { deckDir, spec(경로) | data(읽은 spec) } · 반환: { errors } 또는 { errors: [], spec, tokens, grid, slides: [{ s, els, master, foot }], issues, deckSources, cites }
  */
+/**
+ * 목차만 있는 덱의 장 그림 — 본문 없이 머리(섹션 라벨 · 제목 · 부제)만 놓는다. 보기용(작업 화면의 「목차」 그림 — studio/live.js).
+ * slides: [{ id, title, lead?, section?, frame?: cover | section | statement | closing }] — frame이 있으면 그 틀 장으로 그린다
+ * 반환: { errors } 또는 { tokens, grid, slides: [{ s, els, master, foot }] }(compose와 같은 모양)
+ */
+export function composeOutline({ deckDir, deck, slides }) {
+  const frames = slides.map((s) => (s.frame ? { id: s.id, pattern: s.frame, title: s.title, ...(s.frame === 'cover' && s.lead ? { subtitle: s.lead } : {}), ...(s.frame === 'statement' && s.lead ? { sub: s.lead } : {}) } : null));
+  // 덱 머리 값은 보통 덱과 같은 검사를 거친다 — 틀 장이 없으면 검사용 표지 하나로
+  const { spec, errors } = checkSpec({ deck, slides: frames.some(Boolean) ? frames.filter(Boolean) : [{ id: 's01', pattern: 'cover', title: deck.title || '제목' }] });
+  if (errors.length) return { errors };
+  let template = null;
+  try {
+    template = loadTemplate(deckDir, spec.deck.template);
+  } catch (e) {
+    return { errors: [e.message] };
+  }
+  const tokens = loadTokens({ deck: spec.deck, template });
+  const base = {
+    tokens, grid: makeGrid(tokens), store: loadFacts(deckDir), deckSources: [], issues: [], deck: spec.deck, cites: null,
+    resolve: (p) => (path.isAbsolute(p) ? p : path.join(deckDir, p)),
+  };
+  const bodies = slides.filter((s) => !s.frame).map((s) => ({ id: s.id, title: s.title, ...(s.lead ? { lead: s.lead } : {}), ...(s.section ? { section: s.section } : {}) }));
+  const top = deckContentTop(base, bodies);
+  if (top !== base.grid.contentTop) base.grid = withContentTop(base.grid, top);
+  const BODY = PATTERNS.cards; // 본문 장의 마스터 · 겉꾸밈만 빌린다
+  const built = slides.map((s, i) => {
+    if (frames[i]) return buildSlide(base, frames[i]);
+    const b = bodies.find((x) => x.id === s.id);
+    const ctx = { ...base, issue: () => {}, foot: silentTracker(base.store, [], s.id) };
+    const h = header(ctx, b);
+    return { s: b, pat: BODY, els: dress(ctx, BODY, b, [...h.els, ...footer(ctx, b)], h.bottom), master: BODY.master(b, tokens), foot: ctx.foot };
+  });
+  return { errors: [], tokens, grid: base.grid, slides: built };
+}
+
 export function compose(opts) {
   const { deckDir } = opts;
   const specPath = opts.spec || path.join(deckDir, '03_spec', 'deck.yaml');
   const { spec, errors } = opts.data ? checkSpec(opts.data) : loadSpec(specPath);
   if (errors.length) return { errors };
-  const tokens = loadTokens({ deck: spec.deck });
+  let template = null;
+  try {
+    template = loadTemplate(deckDir, spec.deck.template);
+  } catch (e) {
+    return { errors: [e.message] };
+  }
+  const tokens = loadTokens({ deck: spec.deck, template });
   let grid = makeGrid(tokens);
   const store = loadFacts(deckDir);
   const issues = [];
@@ -367,19 +426,28 @@ export async function build(opts) {
   const out = path.join(outDir, `${name}.pptx`);
   const tmp = path.join(outDir, `.${name}.raw.pptx`);
   await pptx.writeFile({ fileName: tmp });
-  await postProcess(tmp, { outPath: out, fonts: tokens.themeFonts(), lang: 'ko-KR', eaLnBrk: true });
+  // 판 표식: 빌드 시각 + 원본(deck.yaml) 지문 — 이 파일을 PowerPoint에서 고쳐 돌려받았을 때 어느 판 · 어느 원본에서 나왔는지 안다
+  const builtAt = new Date().toISOString();
+  const specFile = opts.data ? null : opts.spec || path.join(opts.deckDir, '03_spec', 'deck.yaml');
+  const specHash = specFile && fs.existsSync(specFile) ? crypto.createHash('sha256').update(fs.readFileSync(specFile)).digest('hex').slice(0, 16) : '';
+  const titles = built.map((b) => b.els.find((el) => el.kind === 'text' && el.placeholder)?.id || null);
+  await postProcess(tmp, { outPath: out, fonts: tokens.themeFonts(), lang: 'ko-KR', eaLnBrk: true, titles, props: { 'deck.build': builtAt, ...(specHash ? { 'deck.spec': specHash } : {}) } });
   fs.rmSync(tmp, { force: true });
-  await applyTheme(out, tokens.themeColors(spec.deck.title));
+  // 회사 양식 덱: 테마는 회사 것 — 우리 테마 색 넣기 · 색 잇기를 건너뛰고, 마스터 · 레이아웃을 회사 것으로 바꿔 끼운다
+  if (!tokens.template) await applyTheme(out, tokens.themeColors(spec.deck.title));
   await applyChartPlans(out, plans);
-  await linkTheme(out, tokens);
+  if (tokens.template) await applyTemplate(out, tokens.template, built.map((b) => MASTER_ROLE[b.master] || 'content'));
+  else await linkTheme(out, tokens);
 
   const layout = {
     deck: spec.deck.title,
     mode: tokens.mode,
     canvas: [grid.W, grid.H],
     contentTop: grid.contentTop, // 이 덱의 본문 시작선(덱 단위 머리 모드로 올라갔을 수 있다)
-    built: new Date().toISOString(),
-    slides: built.map((b, i) => ({ n: i + 1, id: b.s.id, pattern: b.s.pattern, master: b.master, elements: b.els.map(summarize) })),
+    built: builtAt,
+    ...(specHash ? { spec: specHash } : {}),
+    ...(tokens.template ? { template: { source: tokens.template.source, sha: tokens.template.sha } } : {}),
+    slides: built.map((b, i) => ({ n: i + 1, id: b.s.id, pattern: b.s.pattern, master: b.master, elements: b.els.map((el) => summarize(el, b.foot)) })),
     sources: deckSources,
     ...(cites ? { citations: cites.rows().map((e) => ({ label: e.label, source: e.sid, type: e.type, facts: [...e.facts] })) } : {}),
   };

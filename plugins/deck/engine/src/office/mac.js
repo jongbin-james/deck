@@ -34,8 +34,6 @@ export function runOsascript(args, timeoutMs = 180000) {
   });
 }
 
-const num = (s) => Number(String(s).replace(',', '.'));
-
 /** 마지막으로 잠에서 깬 시각(ms) — `sysctl -n kern.waketime` 「{ sec = 1797029443, usec = … } …」. 못 읽으면 0 */
 export function lastWake(read = () => spawnSync('sysctl', ['-n', 'kern.waketime'], { encoding: 'utf8' }).stdout || '') {
   const m = String(read()).match(/sec\s*=\s*(\d+)/);
@@ -48,34 +46,8 @@ export function wokeSince(since, read) {
   return w > since ? w : 0;
 }
 
-/** session.applescript 출력 → { openBefore, slideCount, shapes: [{ slide, name, lines, height, width, top, left }] } */
-export function parseSessionOutput(text) {
-  const result = { openBefore: null, slideCount: null, shapes: [], cells: [] };
-  let cur = null;
-  for (const raw of text.split(/\n/)) {
-    const line = raw.replace(/\r$/, '');
-    if (line.startsWith('META\t')) {
-      const [, before, slides] = line.split('\t');
-      result.openBefore = num(before);
-      result.slideCount = num(slides);
-    } else if (line.startsWith('S\t')) {
-      const [, slide, name, n, h, w, top, left] = line.split('\t');
-      cur = { slide: num(slide), name, lineCount: num(n), height: num(h), width: num(w), top: num(top), left: num(left), lines: [] };
-      result.shapes.push(cur);
-    } else if (line.startsWith('C\t')) {
-      // 표 칸 — row · col은 1부터(머리 행 = 1)
-      const [, slide, name, row, col, n, h] = line.split('\t');
-      cur = { slide: num(slide), name, row: num(row), col: num(col), lineCount: num(n), height: num(h), lines: [] };
-      result.cells.push(cur);
-    } else if (line.startsWith('L\t') && cur) {
-      cur.lines.push(line.slice(2));
-    } else if (cur && cur.lines.length && line !== '') {
-      // 줄 내용 안의 \r이 줄바꿈으로 갈라진 경우 — 앞 줄에 붙인다
-      cur.lines[cur.lines.length - 1] += '\n' + line;
-    }
-  }
-  return result;
-}
+export { parseSessionOutput } from './wire.js';
+import { parseSessionOutput } from './wire.js';
 
 // ── PowerPoint 폴더 접근 ──────────────────────────────
 // 이 폴더에 처음 쓰는 앱(Claude · 터미널)에는 macOS가 허용 창을 띄우고, 답할 때까지 폴더 만들기가 멈춘다(시간 제한 없음).
@@ -105,6 +77,9 @@ export const FOLDER_DENIED = 'PowerPoint 폴더에 쓸 수 없습니다. 시스�
  * opts = { pptx, pdf, roundtrip?, query = true, timeoutMs = 180000, staging = 'container' | 'direct' }
  * 반환: { ok, error?, ms, layout?, staging }
  */
+/** PowerPoint 앱에 딸려 온 서체 폴더(시스템에 설치되지 않은 Calibri · 맑은 고딕 등) — PDF에 찍힌 서체가 무엇인지 알아볼 때만 읽는다 */
+export const fontDirs = () => ['/Applications/Microsoft PowerPoint.app/Contents/Resources/DFonts'];
+
 export function available() {
   return process.platform === 'darwin' && fs.existsSync('/Applications/Microsoft PowerPoint.app');
 }

@@ -67,6 +67,24 @@ export function scanFontFile(postscriptName, dirs = fontDirs(), { all = true } =
   return null;
 }
 
+/**
+ * PostScript 이름 → 그 서체의 패밀리 이름들(모든 언어 — 「맑은 고딕」 · Malgun Gothic). 못 찾으면 빈 배열.
+ * 회사 양식의 글(쪽번호 · 바닥글)이 PDF에 남긴 서체가 양식이 정한 서체인지 알아볼 때 쓴다(check.js)
+ */
+export function familyNamesOf(postscriptName, extraDirs = []) {
+  const file = installedFontFile(postscriptName) || (extraDirs.length ? scanFontFile(postscriptName, extraDirs, { all: false }) : null);
+  if (!file) return [];
+  try {
+    const f = fontkit.openSync(file);
+    const faces = f.fonts || [f];
+    const x = faces.find((y) => y.postscriptName === postscriptName) || faces[0];
+    const rec = x.name?.records || {};
+    return [...new Set([...Object.values(rec.fontFamily || {}), ...Object.values(rec.preferredFamily || {}), x.familyName].filter(Boolean))];
+  } catch {
+    return [];
+  }
+}
+
 /** 설치된 서체 파일 — fc-list가 있으면 그것으로, 없으면(Windows 등) 서체 폴더를 훑는다. 없으면 null. */
 export function installedFontFile(postscriptName) {
   if (fileCache.has(postscriptName)) return fileCache.get(postscriptName);

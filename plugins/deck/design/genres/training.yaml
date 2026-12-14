@@ -1,0 +1,6 @@
+# 장르: 교육 — 교육 · 사내 안내(deck.type training). base.yaml의 genre 묶음만 덮는다
+label: 교육
+about: 혼자 따라 할 수 있게 — 단계 · 예시 · 확인 질문을 충분히, 용어는 처음 나올 때 풀어 쓴다
+genre:
+  note-max: 3              # 글 문단 한 개 더(설명 · 예시가 필요한 장)
+  extra-lines: 1           # 카드 · 칸 목록 설명을 한 줄씩 더(문안 예산 — 장 구성 안내가 읽는다)

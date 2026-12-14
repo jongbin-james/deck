@@ -1,0 +1,7 @@
+# 장르: 피치 — IR · 제품 소개(deck.type ir · product). base.yaml의 genre 묶음만 덮는다
+label: 피치
+about: 한 장 한 메시지 — 큰 숫자 · 그림 · 한 문장이 주인공이고, 말할 것은 발표자 노트로
+genre:
+  empty-part: 2            # 빈 자리는 본문 높이의 절반까지 둔다(여백이 주인공을 띄운다)
+  card-desc-lines: 1       # 카드 설명 한 줄
+  points: false            # 아래 요점 상자 대신 발표자 노트

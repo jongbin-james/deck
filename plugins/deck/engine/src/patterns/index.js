@@ -1,6 +1,7 @@
 // 패턴 등록부 — `deck patterns`가 이 목록을 그대로 보여 준다(문서보다 우선하는 정본). 패턴별 예는 examples.yaml.
 import fs from 'node:fs';
-import { cover, section, statement, closing } from './frames.js';
+import { cover, section, statement, quote, closing } from './frames.js';
+import { showcase } from './photo.js';
 import { chart, table } from './data.js';
 import { matrix, cycle, flow } from './diagrams.js';
 import { hierarchy, hub, stack, steps, swot } from './structures.js';
@@ -12,7 +13,7 @@ import { agenda } from './agenda.js';
 import { leadLines } from './common.js';
 import { loadTokens } from '../tokens.js';
 
-export const PATTERNS = { cover, section, statement, closing, agenda, chart, table, cards, compare, timeline, merge, matrix, cycle, flow, hierarchy, hub, stack, steps, swot, panels, gantt, team, sources };
+export const PATTERNS = { cover, section, statement, quote, closing, agenda, chart, table, cards, compare, timeline, merge, matrix, cycle, flow, hierarchy, hub, stack, steps, swot, panels, showcase, gantt, team, sources };
 
 /** 모든 장에 공통인 칸 */
 export const COMMON_FIELDS = {
@@ -55,6 +56,7 @@ export function commonBudget() {
   const { points } = SLOT_FIELDS;
   return [
     `모든 장 공통: id(sNN) · pattern · title(핵심구 — 1줄, 2줄은 주의) · section · lead(부제 — 주장 문장 ${leadLines(1)}줄까지, 제목이 2줄이면 ${leadLines(2)}줄) · footnotes · notes(발표자 노트)`,
+    '틀 장 공통: photo(전면 사진 — 스톡 사진은 여기에만, DS-54)',
     `본문 장 공통 칸: kpis(위 숫자 띠, ${SLOT_FIELDS.kpis.minItems}–${lim('kpi', 'max-items')}개) · points(아래 요점 상자, ${points.minItems}–${points.maxItems}개) · takeaway(아래 핵심 문장 띠 — 결론 · 요청 · 조건이 있을 때만)`,
     `개수 한도: 카드 ${lim('card', 'max-items')}개 · 표 ${lim('table', 'max-rows')}행 × ${lim('table', 'max-cols')}열 · 도식 노드 ${lim('diagram', 'max-nodes')}개 · 장당 차트 ${lim('chart', 'max-per-slide')}개 · 칸 ${lim('panel', 'max-cells')}개 · 간트 ${lim('gantt', 'max-rows')}행`,
   ];

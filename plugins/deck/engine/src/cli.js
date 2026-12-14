@@ -15,7 +15,7 @@ try {
   console.error('Node가 있는 지금 `claude plugin update deck@jongbin-james-deck`을 실행하면 부품이 채워집니다(개발용은 cd engine && npm install). 끝나면 새 세션을 여세요.');
   process.exit(1);
 }
-const { IS_PLUGIN, PROJECT, ROOT } = await import('./tokens.js');
+const { IS_PLUGIN, PROJECT, ROOT, venvPython } = await import('./tokens.js');
 
 const DECKS = path.join(PROJECT, 'decks');
 const CURRENT = path.join(DECKS, '.current');
@@ -124,7 +124,86 @@ export function sessionEstimate(layoutFile, query = true) {
   return { text, cells, other, seconds, timeout: Math.max(240, Math.ceil((1.5 * seconds) / 30) * 30) };
 }
 
+/** 화면에서 직접 고친 것을 덱에 옮기고 무엇이 됐는지 · 안 됐는지 알린다 */
+async function applyEdits(pos, kind) {
+  const P = await import('./progress.js');
+  const { applyEditReview } = await import('./edit.js');
+  const deck = resolveDeck(pos[2]);
+  const { file, review } = P.loadReview(deck, pos[1]);
+  if (review.kind !== kind) throw new Error(`${kind === 'draft' ? '시안 의견' : '직접 고친 내용이 든'} 파일이 아닙니다: ${pos[1]}`);
+  const r = applyEditReview(deck, review, file);
+  if (r.already) {
+    console.log(`이미 옮긴 파일입니다(${r.at})`);
+    return 0;
+  }
+  console.log(`deck.yaml에 옮김: ${r.summary || '바뀐 것 없음'}${r.carried ? ' · 목차 승인은 그대로 이어집니다' : ''}`);
+  const st = r.story;
+  if (st.edited.length || st.moved.length || st.removed.length) console.log(`  목차에도 옮김: 글 ${st.edited.length}장 · 자리 ${st.moved.length}장 · 뺀 장 ${st.removed.length}개`);
+  for (const f of r.failed) console.log(`  옮기지 못함 — ${f.op.slide || ''} ${f.op.path || f.op.op}: ${f.reason}`);
+  if (r.failed.length) console.log('  옮기지 못한 것은 사용자에게 쉬운 말로 알리고, 출처가 있는 숫자면 사실 피드백으로 다룹니다');
+  if (r.logged) console.log(`  원장에 기록: ${r.logged}(사용자가 직접 고침 — 닫힘)`);
+  console.log('  이제 deck render로 다시 그려 넘치는 장이 없는지 봅니다');
+  return 0;
+}
+
+/** final/의 PPTX를 사용자가 PowerPoint에서 고쳤는데 아직 되읽지 않았으면 멈춘다 — 다시 만들면 그 손질이 사라진다 */
+async function stopOnFinalDrift(deckDir, flags, { finalizing = false } = {}) {
+  if (flags['drop-final-edits']) return;
+  const { finalDrift } = await import('./pptx-import.js');
+  const d = finalDrift(deckDir);
+  // 사용자가 고친 파일을 그대로 최종본으로 쓰는 중이면(finalize --adopt), 새 최종본이 그 손질(자리 · 서식 · 새 개체)을 덮어쓴다
+  if (!d && finalizing) {
+    let adopted = '';
+    try {
+      adopted = /^adopted: (.+)$/m.exec(fs.readFileSync(path.join(deckDir, 'final', 'VERSION'), 'utf8'))?.[1] || '';
+    } catch {}
+    if (adopted) throw new Error(`지금 최종본은 사용자가 PowerPoint에서 고친 파일(${adopted})을 그대로 쓴 것입니다 — 새로 만들면 덱 원본에 없는 손질(자리 · 서식 · 새 개체)이 사라집니다.\n  AskUserQuestion으로 사용자에게 묻습니다: 고친 파일에서 이어 고칠지, 그 손질을 버리고 새로 만들지. 버리기로 정했으면 --drop-final-edits`);
+  }
+  if (d) throw new Error(`최종본(${d.rel})이 만든 뒤에 바뀌었습니다 — 사용자가 PowerPoint에서 고친 것으로 보입니다.\n  먼저 bin/deck import ${d.rel} 로 고친 것을 덱에 되읽으세요(그대로 다시 만들면 그 손질이 사라집니다).\n  그 손질을 버리기로 사용자가 정했으면 --drop-final-edits`);
+}
+
 const COMMANDS = {
+  /**
+   * import <고친.pptx> [덱] [--base vN] — PowerPoint에서 고친 파일을 읽어 바뀐 것을 나눠 보여 주고 기록(05_qa/review/import-N.json)
+   * import apply <기록> [덱] — 바로 옮길 수 있는 것은 deck.yaml · 목차에, 확인이 필요한 것은 피드백으로
+   * import rest <기록> <feedback|drop> [덱] — 원본에 옮길 칸이 없는 것(자리 · 서식 · 새 개체)의 처리. 그 파일을 최종본으로 쓰려면 finalize --adopt
+   */
+  async import(pos, flags) {
+    const I = await import('./pptx-import.js');
+    const P = await import('./progress.js');
+    if (pos[0] === 'apply' || pos[0] === 'rest') {
+      const deck = resolveDeck(pos[0] === 'rest' ? pos[3] : pos[2]);
+      const { file, review } = P.loadReview(deck, pos[1] || '');
+      if (pos[0] === 'rest') {
+        const r = I.restImport(deck, review, file, pos[2]);
+        console.log(r.already ? `이미 처리한 기록입니다(${r.rest})` : r.rest === 'feedback' ? `옮길 칸이 없는 것 ${r.count}건을 피드백 ${r.added.join(' · ')}로 적었습니다 — deck-feedback 차례로 틀에 맞게 반영합니다` : `옮길 칸이 없는 것 ${r.count}건은 반영하지 않습니다(${r.rest})`);
+        return 0;
+      }
+      const r = await I.applyImport(deck, review, file);
+      if (r.already) {
+        console.log(`이미 옮긴 기록입니다(${r.at})`);
+        return 0;
+      }
+      console.log(`deck.yaml에 옮김: ${r.summary || '바로 옮길 것 없음'}${r.carried ? ' · 목차 승인은 그대로 이어집니다' : ''}`);
+      const st = r.story;
+      if (st.edited.length || st.moved.length || st.removed.length) console.log(`  목차에도 옮김: 글 ${st.edited.length}장 · 자리 ${st.moved.length}장 · 뺀 장 ${st.removed.length}개`);
+      if (r.asked.length) console.log(`  확인이 필요한 것 ${r.asked.length}건은 피드백 ${r.asked.join(' · ')}로 적었습니다 — deck-feedback 차례로 반영합니다(출처가 있는 숫자는 사실 피드백)`);
+      if (r.manual.length) console.log(`  원본에 옮길 칸이 없는 것 ${r.manual.length}건(자리 · 서식 · 새 개체)이 남았습니다 — AskUserQuestion으로 묻습니다: 「틀에 맞게 다시 반영」(import rest <기록> feedback) · 「고친 파일을 그대로 최종본으로」(finalize --adopt <파일>) · 「반영하지 않음」(import rest <기록> drop)`);
+      console.log('  이제 deck render로 다시 그려 넘치는 장이 없는지 봅니다');
+      return 0;
+    }
+    const deck = resolveDeck(pos[1]);
+    // 경로는 지금 폴더 기준, 없으면 덱 폴더 기준(final/이름.pptx · 00_inbox/이름.pptx)
+    const given = [pos[0] && path.resolve(pos[0]), pos[0] && path.join(deck, pos[0])].find((f) => f && fs.existsSync(f) && fs.statSync(f).isFile());
+    if (!given) throw new Error('고친 PPTX 파일 경로가 필요합니다: deck import <고친.pptx> [덱] [--base vN]');
+    const plan = await I.planImport(deck, given, { base: typeof flags.base === 'string' ? flags.base : '' });
+    console.log(plan.text);
+    if (!plan.changes.length) return 0;
+    const w = I.writeImport(deck, plan);
+    console.log(`\n기록: ${w.rel}\n  옮기려면 bin/deck import apply ${w.rel}`);
+    return 0;
+  },
+
   async build(pos, flags) {
     const { build } = await import('./build.js');
     const deckDir = resolveDeck(pos[0]);
@@ -155,7 +234,7 @@ const COMMANDS = {
   },
 
   async pdf(pos, flags) {
-    const { officeSession, officeBackend } = await import('./office/index.js');
+    const { officeSession, officeBackend, fellBackNote } = await import('./office/index.js');
     const deckDir = resolveDeck(pos[0]);
     const dir = versionDir(deckDir, { version: flags.version || 'work' });
     const query = !flags['no-query'];
@@ -166,6 +245,7 @@ const COMMANDS = {
       pptx: path.join(dir, 'deck.pptx'),
       pdf: path.join(dir, 'deck.pdf'),
       roundtrip: path.join(dir, 'deck.roundtrip.pptx'),
+      png: path.join(qaDirOf(deckDir, dir), 'png'), // 장 그림까지 내는 연동(win)만 쓴다 — 그 밖에는 shots가 PDF에서 그린다
       query,
       timeoutMs: timeoutS * 1000,
       what: `${path.basename(deckDir)} ${path.basename(dir)} PDF`,
@@ -175,18 +255,19 @@ const COMMANDS = {
       console.log(`PowerPoint 세션 실패: ${r.error}`);
       return 1;
     }
+    if (fellBackNote(r)) console.log(fellBackNote(r));
     if (r.skipped) {
       fs.writeFileSync(path.join(dir, 'session.json'), JSON.stringify({ backend: r.backend, skipped: true, queried: false, shapes: [] }, null, 1));
       console.log('PowerPoint 연동 없음 — PPTX만 만들었습니다. PDF · 실제 줄바꿈 검사는 건너뛰고 엔진 줄 예측으로만 판정합니다(PDF는 PowerPoint에서 직접 저장)');
       return 0;
     }
-    fs.writeFileSync(path.join(dir, 'session.json'), JSON.stringify({ backend: r.backend, ms: r.ms, queried: query, ...r.layout }, null, 1));
+    fs.writeFileSync(path.join(dir, 'session.json'), JSON.stringify({ backend: r.backend, ms: r.ms, queried: query, ...(r.pngs?.length ? { pngs: r.pngs.length } : {}), ...r.layout }, null, 1));
     console.log(`PDF: ${path.relative(PROJECT, path.join(dir, 'deck.pdf'))} (${(r.ms / 1000).toFixed(1)}초, ${query ? `도형 ${r.layout.shapes.length}개 조회` : '줄 조회 생략'})`);
     return 0;
   },
 
   async shots(pos, flags) {
-    const { pdfToPngs, contactSheet } = await import('./shots.js');
+    const { pdfToPngs, contactSheet, readyPngs } = await import('./shots.js');
     const deckDir = resolveDeck(pos[0]);
     const dir = versionDir(deckDir, { version: flags.version || 'work' });
     const qa = qaDirOf(deckDir, dir);
@@ -196,16 +277,17 @@ const COMMANDS = {
       console.log('장 그림 건너뜀 — PDF 없음(PowerPoint 연동 없음)');
       return 0;
     }
-    let pngs = [];
+    // 세션이 장 그림까지 냈으면(Windows) 그것을 쓴다 — PDF보다 새것일 때만
+    let pngs = readyPngs(path.join(qa, 'png'), pdf);
     try {
-      pngs = pdfToPngs(pdf, path.join(qa, 'png'));
+      if (!pngs.length) pngs = pdfToPngs(pdf, path.join(qa, 'png'));
     } catch (e) {
       console.log(`장 그림 건너뜀 — pdftoppm 없음(선택: brew install poppler). 눈 검사는 ${path.relative(PROJECT, pdf)}를 직접 읽습니다`);
       return 0;
     }
     const sheet = contactSheet(pngs, path.join(qa, 'sheet.png'), { cols: 4, thumbW: 480 });
     // lab: design-critic이 읽을 추출 텍스트(공식 pptx 스킬의 slide_text.py) — .venv가 있을 때만
-    const py = path.join(ROOT, '.venv', 'bin', 'python');
+    const py = venvPython();
     let st = null;
     if (fs.existsSync(py)) {
       st = spawnSync(py, [path.join(ROOT, 'engine', 'vendor', 'anthropic-pptx', 'slide_text.py'), path.join(dir, 'deck.pptx')], { encoding: 'utf8' });
@@ -245,6 +327,7 @@ const COMMANDS = {
 
   /** build → pdf → shots(PowerPoint가 없으면 preview) → check 한 번에 */
   async render(pos, flags) {
+    await stopOnFinalDrift(resolveDeck(pos[0]), flags);
     const b = await COMMANDS.build(pos, flags);
     if (b !== 0 && !flags.force) {
       console.log('빌드 오류가 있어 멈춥니다(--force로 계속).');
@@ -485,23 +568,15 @@ const COMMANDS = {
     return errors ? 1 : 0;
   },
 
-  /** draft apply <의견 파일> — 사용자가 시안 화면에서 고친 제목 · 부제를 목차와 deck.yaml에 그대로 옮김 */
+  /** draft apply <의견 파일> — 사용자가 시안 화면에서 직접 고친 것(글 · 숫자 · 강조 · 그림 · 장 순서)을 deck.yaml과 목차에 그대로 옮김 */
   async draft(pos) {
     if (pos[0] !== 'apply' || !pos[1]) throw new Error('사용: deck draft apply <05_qa/review/draft-N.json> [덱]');
-    const P = await import('./progress.js');
-    const { applyDraftReview } = await import('./draft-apply.js');
-    const deck = resolveDeck(pos[2]);
-    const { file, review } = P.loadReview(deck, pos[1]);
-    const r = applyDraftReview(deck, review, file);
-    if (r.already) {
-      console.log(`이미 옮긴 파일입니다(${r.at})`);
-      return 0;
-    }
-    console.log(`목차와 deck.yaml에 옮김: ${r.edited.join(', ')}${r.carried ? ' · 목차 승인은 그대로 이어집니다' : ''}`);
-    if (r.notInStory.length) console.log(`  목차에 없는 장이라 deck.yaml에만: ${r.notInStory.join(', ')}`);
-    for (const l of r.lost) console.log(`  ${l.id}: 출처 번호 ${l.marks.join(' ')}가 붙던 낱말이 없어져 뺐습니다 — 남은 숫자에 근거가 필요하면 다시 답니다`);
-    console.log('  이제 deck render로 다시 그려 넘치는 장이 없는지 봅니다');
-    return 0;
+    return applyEdits(pos, 'draft');
+  },
+  /** edit apply <의견 파일> — 확인 질문 밖에서(작업 중 · 완성본 보기) 화면으로 직접 고친 것을 옮김 */
+  async edit(pos) {
+    if (pos[0] !== 'apply' || !pos[1]) throw new Error('사용: deck edit apply <05_qa/review/edit-N.json> [덱]');
+    return applyEdits(pos, 'edit');
   },
 
   /** 흐름 보기 — 줄거리 → 장마다 [관계어] 제목 — 부제 · 목표(--titles 제목만 · --spec 구성본과 대조). apply: 화면에서 고친 목차를 그대로 옮김 */
@@ -647,6 +722,34 @@ const COMMANDS = {
   /** 승인한 판을 final/로 */
   async finalize(pos, flags) {
     const deck = resolveDeck(pos[0]);
+    const { fileSha } = await import('./pptx-import.js');
+    const fin0 = path.join(deck, 'final');
+    const name0 = path.basename(deck).replace(/^\d{4}-\d{2}-/, '');
+    // --adopt <고친.pptx> — 사용자가 PowerPoint에서 고친 파일을 그대로 최종본으로 쓴다(틀에 옮길 수 없는 손질을 살릴 때, 사용자가 고른 뒤에만).
+    // 덱 원본(deck.yaml)에는 그 손질이 없으므로 다음에 다시 만들면 사라진다 — VERSION에 adopted로 남긴다
+    if (flags.adopt) {
+      const given = typeof flags.adopt === 'string' ? [path.resolve(flags.adopt), path.join(deck, flags.adopt)].find((f) => fs.existsSync(f) && fs.statSync(f).isFile()) : null;
+      if (!given) throw new Error('최종본으로 쓸 PPTX 경로가 필요합니다: deck finalize --adopt <고친.pptx> [덱]');
+      const { readDeck } = await import('./pptx-read.js');
+      const { findBase } = await import('./pptx-import.js');
+      const from = given;
+      const got = await readDeck(from, { charts: false });
+      const base = findBase(deck, got.props) || versions(deck).at(-1) || 'v1';
+      fs.mkdirSync(fin0, { recursive: true });
+      const to = path.join(fin0, `${name0}.pptx`);
+      if (from !== to) fs.copyFileSync(from, to);
+      const pdf = path.join(fin0, `${name0}.pdf`);
+      fs.rmSync(pdf, { force: true }); // 앞 판의 PDF는 고친 파일과 다르다
+      const { officeSession, fellBackNote } = await import('./office/index.js');
+      const r = await officeSession({ pptx: to, pdf, query: false, timeoutMs: 180000, what: `${path.basename(deck)} 최종본 PDF`, onWait: (o) => console.log(`PowerPoint 차례를 기다리는 중 — 다른 창이 쓰고 있습니다(${o?.what || '알 수 없음'}). 끝나면 이어서 합니다`) });
+      if (fellBackNote(r)) console.log(fellBackNote(r));
+      const hasPdf = r.ok && !r.skipped && fs.existsSync(pdf);
+      fs.writeFileSync(path.join(fin0, 'VERSION'), `${base}\n${new Date().toISOString()}\n${hasPdf ? '' : 'pdf: none\n'}adopted: ${path.basename(from)}\npptx-sha: ${fileSha(to)}\n`);
+      console.log(`최종본: ${path.relative(PROJECT, fin0)}/${name0}.pptx${hasPdf ? ' · .pdf' : ' (PDF 없음 — PowerPoint에서 PDF로 저장하세요)'} — 사용자가 고친 파일을 그대로 씀(${base} 판에서 나온 파일)`);
+      console.log('  이 손질은 덱 원본에 없습니다 — 덱을 다시 만들면 사라지니, 더 고칠 때는 이 파일에서 이어 고치도록 사용자에게 알립니다');
+      return 0;
+    }
+    await stopOnFinalDrift(deck, flags, { finalizing: true });
     const dir = versionDir(deck, { version: typeof flags.version === 'string' ? flags.version : 'latest' });
     const v = path.basename(dir);
     if (v === 'work') throw new Error('최종본은 고정한 판(vN)에서만 만듭니다 — deck snapshot 먼저');
@@ -671,7 +774,8 @@ const COMMANDS = {
       if (ext === 'pptx') scrubbed = await scrubPaths(src, path.join(fin, `${name}.${ext}`));
       else fs.copyFileSync(src, path.join(fin, `${name}.${ext}`));
     }
-    fs.writeFileSync(path.join(fin, 'VERSION'), `${v}\n${new Date().toISOString()}\n${noPdf ? 'pdf: none\n' : ''}${scrubbed ? `paths-removed: ${scrubbed}\n` : ''}`);
+    // pptx-sha — 다음에 이 값과 다르면 사용자가 PowerPoint에서 고친 것으로 보고 되읽기부터 하게 한다(pptx-import.js finalDrift)
+    fs.writeFileSync(path.join(fin, 'VERSION'), `${v}\n${new Date().toISOString()}\n${noPdf ? 'pdf: none\n' : ''}${scrubbed ? `paths-removed: ${scrubbed}\n` : ''}pptx-sha: ${fileSha(path.join(fin, `${name}.pptx`))}\n`);
     console.log(`최종본: ${path.relative(PROJECT, fin)}/${name}.pptx${noPdf ? ' (PDF 없음 — PowerPoint 연동 없이 만든 판. PowerPoint에서 PDF로 저장하세요)' : ' · .pdf'} (${v})`);
     if (scrubbed) console.log(`  그림 설명에 남아 있던 작업 폴더 경로 ${scrubbed}곳을 지웠습니다 — 그래서 ${v}/deck.pptx와 파일 내용이 다릅니다(보이는 것은 같음)`);
     return 0;
@@ -709,6 +813,30 @@ const COMMANDS = {
       console.log(`로고 후보 ${i + 1}: ${l.width}×${l.height}px${l.isLight ? ' · 밝은 로고(어두운 바탕용)' : ''}${to ? ` → ${path.relative(process.cwd(), to)}` : ''}`);
     }
     if (!b.logos.length) console.log('로고 후보: 없음');
+    return 0;
+  },
+
+  /**
+   * template <회사 PPTX> [덱] — 회사 양식을 분석해 덱 폴더 brand/에 둔다(template.pptx 사본 · template.yaml). 덱 없이 부르면 분석만 보여 준다.
+   * 그대로 쓸 수 없는 양식(어두운 본문 · 지원 밖 크기)이면 사유를 알리고 1을 돌려준다 — 그때는 색 · 서체 · 로고만(deck brand)
+   */
+  async template(pos, flags) {
+    const file = pos[0] && path.resolve(pos[0]);
+    if (!file || !fs.existsSync(file)) {
+      console.log('사용: deck template <회사 PPTX> [덱]  — 덱을 주면 brand/template.yaml을 만들고, deck.yaml의 deck.template에 그 경로를 적어 씁니다');
+      return 1;
+    }
+    const { analyzeTemplate, templateSummary, writeTemplate, TEMPLATE_YAML } = await import('./template.js');
+    const { titleFont } = await import('./fonts.js');
+    const a = await analyzeTemplate(file);
+    console.log(templateSummary(a));
+    const f = a.fonts.title && titleFont(a.fonts.title);
+    if (f && !/^pretendard/i.test(f.name)) console.log(`  제목 서체 ${f.name}: ${f.ok ? '이 PC에 있어 쓸 수 있습니다(brief brand.display_font)' : `${f.why} — Pretendard로 씁니다`}`);
+    if (!a.ok) return 1;
+    if (!pos[1] && !flags.deck) return 0;
+    const deckDir = resolveDeck(pos[1] || flags.deck);
+    await writeTemplate(deckDir, file);
+    console.log(`→ ${path.relative(process.cwd(), path.join(deckDir, TEMPLATE_YAML))} · 03_spec/deck.yaml의 deck에 template: ${TEMPLATE_YAML} 을 적으면 이 양식 위에 만듭니다`);
     return 0;
   },
 
@@ -759,13 +887,15 @@ const HELP = `사용: deck <명령> [인자] [덱] [옵션]   (덱을 빼면 이
   use <덱> · progress [--stages|--all] · done N [--confirm "사유"] · reopen N --reason "…"
   wait "무엇" · received "무엇" · note "한 줄"
 리서치·검사
-  facts check|merge · story [--titles | --spec] · story apply <의견 파일>(화면에서 고친 목차를 옮김) · draft apply <의견 파일>(시안 화면에서 고친 제목 · 부제를 옮김) · lint [파일] [--rules] [--json] · patterns [이름 … | --all | --json](이름을 주면 칸 · 예산 · 예) · icons [영어 낱말] [--limit N]
+  facts check|merge · story [--titles | --spec] · story apply <의견 파일>(화면에서 고친 목차를 옮김) · draft apply · edit apply <의견 파일>(화면에서 직접 고친 글 · 숫자 · 강조 · 그림 · 장 순서를 옮김) · import <고친.pptx> [--base vN] → import apply <기록> → import rest <기록> feedback|drop(PowerPoint에서 고친 파일을 덱에 되읽음) · lint [파일] [--rules] [--json] · patterns [이름 … | --all | --json](이름을 주면 칸 · 예산 · 예) · icons [영어 낱말] [--limit N]
   brand <회사 PPTX> [--out 폴더]                    색 · 제목 서체 · 로고 후보 뽑기(원본은 읽기만)
+  template <회사 PPTX> [덱]                         회사 양식 분석 — 덱을 주면 brand/template.yaml(그 마스터 · 레이아웃 위에 만든다)
   logo ink <PNG> [--color FFFFFF]                  로고 가공본(잉크색 · 흰색)을 같은 폴더에 새 파일로 — 바탕에 묻히는 로고(DS-37)
 만들기
   render [--force] [--timeout 초] [--no-query]   작업본(04_out/work)에 덮어씀 = build → pdf → shots(PowerPoint가 없으면 preview) → check
   snapshot [--force]                              작업본을 보여 줄 판(vN)으로 고정 — 시안 · 수정본 확인 때만
   finalize [--version vN]                         마지막 판(또는 지정 판)을 final/로
+  finalize --adopt <고친.pptx>                    사용자가 PowerPoint에서 고친 파일을 그대로 최종본으로(사용자가 고른 뒤에만)
   prune [--yes]                                   중간 판의 장 그림 · PDF 정리(마지막 두 판 · 승인 판 · 최종본 판은 남김) — 기본은 미리 보기
   build · pdf · shots · check [--version work|vN]  render를 나눠서
   preview                                         PowerPoint 없이 장 그림(작업본) — 보기용, 판정에는 안 씀

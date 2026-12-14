@@ -31,15 +31,28 @@ export function textWidth(text, { ps, size, tracking = 0, sup = null }) {
     text = text.replace(SUP_MARKS, '');
     if (!text) return extra;
   }
-  const font = loadFont(ps);
-  // 커닝은 재지 않는다(DS-35 · tech-notes). 자간이 있으면 pptxgenjs가 kern="0"을 써서 커닝이 없고, 자간이 없을 때(기본 kern="1200")도
-  // 실측 24pt 「n,nnn.n」 꼴 숫자가 84.1pt — 커닝 넣은 측정 82.3(좁음) · 뺀 측정 85.1. 좁게 재면 큰 숫자와 단위가 붙으므로 넓은 쪽으로 잰다
-  const features = { liga: false, calt: false, kern: false };
-  const run = font.layout(text, features);
-  let adv = 0;
-  for (const p of run.positions) adv += p.xAdvance;
-  const chars = [...text].length;
-  return ((adv / font.unitsPerEm) * size + tracking * size * chars) * widthFactor + extra;
+  const [em, chars] = advance(ps, text);
+  return (em * size + tracking * size * chars) * widthFactor + extra;
+}
+
+// 같은 글을 같은 서체로 다시 재는 일이 많다(균형 줄바꿈 · 작업 화면의 미리 보기는 덱 전체를 거듭 짓는다) — 크기와 무관한 값(em 폭 · 글자 수)만 기억한다
+const ADVANCES = new Map();
+const ADVANCES_MAX = 60000;
+function advance(ps, text) {
+  const key = `${ps}\u0000${text}`;
+  let hit = ADVANCES.get(key);
+  if (!hit) {
+    const font = loadFont(ps);
+    // 커닝은 재지 않는다(DS-35 · tech-notes). 자간이 있으면 pptxgenjs가 kern="0"을 써서 커닝이 없고, 자간이 없을 때(기본 kern="1200")도
+    // 실측 24pt 「n,nnn.n」 꼴 숫자가 84.1pt — 커닝 넣은 측정 82.3(좁음) · 뺀 측정 85.1. 좁게 재면 큰 숫자와 단위가 붙으므로 넓은 쪽으로 잰다
+    const run = font.layout(text, { liga: false, calt: false, kern: false });
+    let adv = 0;
+    for (const p of run.positions) adv += p.xAdvance;
+    hit = [adv / font.unitsPerEm, [...text].length];
+    if (ADVANCES.size >= ADVANCES_MAX) ADVANCES.clear();
+    ADVANCES.set(key, hit);
+  }
+  return hit;
 }
 
 function splitLongWord(word, opts) {

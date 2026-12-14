@@ -1,0 +1,4 @@
+# 장르: 보고 — 보고서 · 제안서 · 전략(deck.type report · proposal · strategy, 그 밖 모두). base.yaml의 genre 값 그대로
+label: 보고
+about: 근거를 장마다 충분히 — 숫자 · 표 · 도식으로 판단 근거를 보인다
+genre: {}

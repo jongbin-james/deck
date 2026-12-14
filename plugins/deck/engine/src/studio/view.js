@@ -8,6 +8,7 @@ import { editableIds, subKey } from '../draft-apply.js';
 import { feedbackItems, gateHash, isLegacy, isQuick, latestSnapshot, loadFactList, openStage, researchOf, snapshots } from '../progress.js';
 import { parseStoryline, parseSpine, parseLink, storyMessageOf } from '../story.js';
 import { SIZES, readFrontmatter } from '../tokens.js';
+import { liveSlides, liveUrl, outlineSlides } from './live.js';
 
 const STAGES = [['input', '입력'], ['research', '자료'], ['story', '목차'], ['draft', '시안'], ['final', '완료']];
 const RESEARCH_NOTE = { none: '받은 자료만', augment: '받은 자료와 공개 자료', full: '전면 조사' };
@@ -225,7 +226,7 @@ function bodyText(s, title) {
 function editsOf(dir) {
   const spec = specOf(dir);
   const ids = loadSafe(() => editableIds(read(path.join(dir, '03_spec', 'deck.yaml')), spec), new Set());
-  return new Map((spec?.slides || []).filter((s) => ids.has(s.id)).map((s) => [s.id, { title: plain(s.title), subtitle: plain(s[subKey(s)]) }]));
+  return new Map((spec?.slides || []).filter((s) => ids.has(s.id)).map((s) => [s.id, { title: plain(s.title), subtitle: plain(s[subKey(s)]), sub: subKey(s) }]));
 }
 
 export function draftView(dir, { version = latestSnapshot(dir), question = '' } = {}) {
@@ -266,6 +267,9 @@ export function finalView(dir, { received = false } = {}) {
   return { version, files, folder: folder.startsWith(home + path.sep) ? `~${folder.slice(home.length)}` : folder, received };
 }
 
+/** 이 덱의 목차 그림 — 아직 구성하지 않은 장을 제목 · 부제만으로 그린 것(live.js). 서버가 그림을 내줄 때도 쓴다 */
+export const outlineOf = (dir) => loadSafe(() => outlineSlides(dir, { brief: briefOf(dir), items: storyItems(dir) }), new Map());
+
 // ── 진행 ──────────────────────────────────────────────
 function frames(dir, open) {
   const story = open == null || open >= 3 ? storyItems(dir).filter((x) => x.title) : [];
@@ -276,16 +280,24 @@ function frames(dir, open) {
   if (Array.isArray(spec) && spec.length) {
     const ids = new Set(spec.map((s) => s.id));
     const rows = [...spec.map((s) => ({ id: s.id, title: plain(s.title), made: true })), ...(open === 4 && !v ? story.filter((s) => !ids.has(s.id)).map((s) => ({ ...s, made: false })) : [])];
+    // 아직 그림이 없는 장은 방금 구성한 모습을 바로 그려 보여 준다(미리 보기 — live.js). 그림이 다 있으면 짓지 않는다
+    let live = null;
+    let outline = null;
     return rows.map((s, i) => {
       // 그림이 나온 판 — 크게 보기의 핀이 그 판의 layout.json에서 누른 곳을 찾는다
       const from = work.byId.get(s.id) ? 'work' : last.byId.get(s.id) ? v : '';
       const img = from && (from === 'work' ? work : last).byId.get(s.id);
-      return { no: i + 1, id: s.id, title: s.title, state: img ? 'drawn' : s.made ? 'composed' : 'titled', ...(img ? { img, v: from } : {}) };
+      const pre = !img && s.made ? (live ||= loadSafe(() => liveSlides(dir), new Map())).get(s.id) : null;
+      const out = !img && !s.made ? (outline ||= outlineOf(dir)).get(s.id) : null;
+      return { no: i + 1, id: s.id, title: s.title, state: img ? 'drawn' : s.made ? 'composed' : 'titled', ...(img ? { img, v: from } : pre ? { img: liveUrl(dir, s.id, pre.tag), isPreview: true } : out ? { img: liveUrl(dir, s.id, out.tag, 'o'), isOutline: true } : {}) };
     });
   }
   // 이전 방식 덱 · 목차 파일이 다른 꼴인 덱 — 그림만이라도
   if (last.byNo.size && (open == null || open >= 4)) return [...last.byNo].sort((a, b) => a[0] - b[0]).map(([no, img]) => ({ no, state: 'drawn', img, v }));
-  if (story.length) return story.map((s, i) => ({ no: i + 1, id: s.id, title: s.title, state: 'titled' }));
+  if (story.length) {
+    const outline = outlineOf(dir);
+    return story.map((s, i) => ({ no: i + 1, id: s.id, title: s.title, state: 'titled', ...(outline.get(s.id) ? { img: liveUrl(dir, s.id, outline.get(s.id).tag, 'o'), isOutline: true } : {}) }));
+  }
   const n = Math.min(200, Math.max(1, Number(briefOf(dir).length) || 10));
   return Array.from({ length: n }, (_, i) => ({ no: i + 1, state: 'blank' }));
 }

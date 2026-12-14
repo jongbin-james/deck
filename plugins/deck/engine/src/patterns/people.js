@@ -8,7 +8,7 @@ export const team = {
   name: 'team',
   chrome: true,
   summary: '팀: 사람마다 이름 · 역할 · 약력 1–3줄(실제 사진이 있으면 사진). 한 줄 3–4명, 최대 8명',
-  budget: ['people: 2–8명', 'name 1줄 · role 1줄 · bio 3줄 이내', '사진은 실제 사진만(스톡·AI 금지)'],
+  budget: ['people: 2–8명', 'name 1줄 · role 1줄 · bio 3줄 이내', '사진은 본인의 실제 사진만(스톡 · AI 금지 — DS-54)'],
   schema: {
     required: ['team'],
     properties: {
@@ -36,7 +36,7 @@ export const team = {
     const span = 12 / perRow;
     const els = [];
     let y = a.y;
-    const photo = tokens.mode === 'present' ? 112 : 96;
+    const photo = tokens.fm.image['team-photo'][tokens.mode];
     for (let r = 0; r * perRow < n; r++) {
       const row = people.slice(r * perRow, (r + 1) * perRow);
       let rowH = 0;
@@ -75,11 +75,9 @@ export const sources = {
   chrome: true,
   auto: true,
   tight: true, // 본문이 머리(제목 1줄) 바로 아래에서 시작 — table.sources.top-gap(DS-30 예외)
-  summary: '출처 장(자동): 덱에서 인용한 출처를 모은다. deck.citations: chapter면 촘촘한 출처 표(번호 · 자료 · 위치 · 구분 · 기준 기간 · 산출), footer면 처음 나온 순서 목록, none이면 두지 않는다',
+  summary: '출처 장(자동): 덱에서 인용한 출처를 모은다 — deck.citations: chapter는 출처 표, footer는 목록, none이면 두지 않는다',
   budget: [
-    'title 기본값 「출처」', '목록: 출처가 7개를 넘으면 두 단으로 나눈다', 'URL은 글자로 적는다(Mac PDF는 링크가 사라짐)',
-    'files: hide — 받은 자료의 파일 이름을 적지 않는다',
-    '출처 표가 길면 장 하나만 두면 엔진이 행 높이대로 장을 나눈다(s80 → s80 · s80b · s80c …). range: [시작, 끝]을 직접 주면 그대로',
+    'title 기본값 「출처」 · 목록 · 표 · URL 글자 표기 · 긴 표의 장 나누기(s80 → s80b …)는 엔진이 한다',
   ],
   schema: {
     properties: {

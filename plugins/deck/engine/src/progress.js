@@ -45,7 +45,7 @@ export function profile() {
     return 'lite';
   }
 }
-const isLab = () => profile() === 'lab';
+export const isLab = () => profile() === 'lab';
 
 /** 사용자에게 보여 준 판(v1, v2 …)을 차례로 */
 export function snapshots(deck) {
@@ -140,6 +140,8 @@ export function checks(deck, n, { lab = isLab() } = {}) {
     add(`brief.flow(확인 방식)는 비우거나 standard|quick, quick은 본문 ${quickMax()}장 이하에서만`, !b.flow || b.flow === 'standard' || (b.flow === 'quick' && Number(b.length) <= quickMax()));
     const logo = b.brand?.logo;
     add('brief.brand.logo는 비우거나 덱 폴더 안 PNG · JPG 파일', !logo || (/\.(png|jpe?g)$/i.test(String(logo)) && exists(p(deck, String(logo)))));
+    const tpl = b.brand?.template;
+    if (tpl) add('brief.brand.template(회사 양식)은 덱 폴더 안 파일 — bin/deck template이 만든다', exists(p(deck, String(tpl))));
   }
   if (n === 2) {
     const research = researchOf(deck);

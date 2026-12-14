@@ -2,9 +2,9 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { ROOT } from './tokens.js';
+import { ROOT, venvPython } from './tokens.js';
 
-const PY = path.join(ROOT, '.venv/bin/python');
+const PY = venvPython();
 const SHEET = path.join(ROOT, 'engine/py/contact_sheet.py');
 
 const PDFKIT = `
@@ -60,6 +60,18 @@ export function pdfToPngs(pdf, outDir, { dpi = 144, first, last } = {}) {
     })
     .sort((a, b) => a.n - b.n)
     .map((x) => x.file);
+}
+
+/** 세션이 이미 낸 장 그림(Windows — PowerPoint가 직접 그린다) — outDir의 slide-NN.png가 모두 since 파일보다 새것일 때만 그 목록, 아니면 [] */
+export function readyPngs(outDir, since) {
+  try {
+    const t = fs.statSync(since).mtimeMs;
+    const files = fs.readdirSync(outDir).filter((f) => /^slide-\d+\.png$/.test(f)).sort();
+    if (!files.length || files.some((f) => fs.statSync(path.join(outDir, f)).mtimeMs < t)) return [];
+    return files.map((f) => path.join(outDir, f));
+  } catch {
+    return [];
+  }
 }
 
 /** 접촉 시트 — .venv(Pillow)가 없으면 null */

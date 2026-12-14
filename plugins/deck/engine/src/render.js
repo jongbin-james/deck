@@ -1,6 +1,7 @@
 // 요소 목록(pt 좌표) → pptxgenjs 호출. 패턴은 요소만 돌려주고, 그리는 일은 여기서만 한다.
 import PptxGenJS from 'pptxgenjs';
 import { inch } from './grid.js';
+import { frameRole } from './tokens.js';
 import { toRuns } from './text.js';
 import { chartArgs } from './charts.js';
 import { iconPoints, pathPoints } from './icons.js';
@@ -27,6 +28,10 @@ export function createPresentation(tokens, grid, deck) {
 
   const title = tokens.style('title');
   const src = tokens.style('source');
+  // 회사 양식(grid.titleBox · grid.frames): 제목 자리는 양식 것 — 여기서 만든 마스터는 빌드 뒤 양식의 마스터 · 레이아웃으로 바뀐다(post/template.js)
+  const at = (tb, st) => (tb
+    ? { x: inch(tb.x), y: inch(tb.y), w: inch(tb.w), h: inch(tb.h), margin: tb.inset, valign: tb.valign, align: tb.align }
+    : { x: inch(grid.mx), y: inch(grid.titleY), w: inch(grid.titleW), h: inch(st.lineSpacing * 2), margin: 0, valign: 'top', align: 'left' });
   pptx.defineSlideMaster({
     title: 'CONTENT',
     background: { color: tokens.color('bg') },
@@ -35,15 +40,15 @@ export function createPresentation(tokens, grid, deck) {
         placeholder: {
           options: {
             name: 'title', type: 'title',
-            x: inch(grid.mx), y: inch(grid.titleY), w: inch(grid.titleW), h: inch(title.lineSpacing * 2),
-            fontFace: title.face, fontSize: title.size, color: title.color, margin: 0, valign: 'top', align: 'left', lineSpacing: title.lineSpacing,
+            ...at(grid.titleBox, title),
+            fontFace: title.face, fontSize: title.size, color: title.color, lineSpacing: title.lineSpacing,
           },
           text: '',
         },
       },
     ],
     slideNumber: {
-      x: inch(grid.W - grid.mx - 64), y: inch(grid.footerY + grid.footerH - src.lineSpacing), w: inch(64), h: inch(src.lineSpacing),
+      x: inch(grid.right - 64), y: inch(grid.footerY + grid.footerH - src.lineSpacing), w: inch(64), h: inch(src.lineSpacing),
       fontFace: src.face, fontSize: src.size, color: src.color, align: 'right', margin: 0,
     },
   });
@@ -66,6 +71,14 @@ export function createPresentation(tokens, grid, deck) {
           },
         },
       ],
+    });
+  }
+  for (const [role, f] of Object.entries(grid.frames || {})) {
+    const st = tokens.style(frameRole(role));
+    pptx.defineSlideMaster({
+      title: `TPL_${role.toUpperCase()}`,
+      background: { color: f.bg || tokens.color(f.dark ? 'dark-bg' : 'bg') },
+      objects: [{ placeholder: { options: { name: 'title', type: 'title', ...at(f.title, st), fontFace: st.face, fontSize: st.size, color: st.color, lineSpacing: st.lineSpacing }, text: '' } }],
     });
   }
   return pptx;
@@ -129,7 +142,7 @@ export function renderElements(pptx, slide, els, ctx) {
       case 'ellipse': {
         const type = el.kind === 'ellipse' ? pptx.ShapeType.ellipse : el.radius ? pptx.ShapeType.roundRect : pptx.ShapeType.rect;
         const o = { x: inch(el.x), y: inch(el.y), w: inch(el.w), h: inch(el.h), objectName: el.id };
-        if (el.fill) o.fill = { color: tokens.color(el.fill) }; // 없으면 pptxgenjs가 <a:noFill/>
+        if (el.fill) o.fill = { color: tokens.color(el.fill), ...(el.alpha != null ? { transparency: 100 - el.alpha } : {}) }; // 없으면 pptxgenjs가 <a:noFill/> · alpha(%)는 덮는 정도(사진 위 어두운 막)
         o.line = el.line ? { color: tokens.color(el.line.color), width: el.line.width } : { type: 'none' };
         if (el.radius && el.kind === 'rect') o.rectRadius = inch(el.radius);
         slide.addShape(type, o);

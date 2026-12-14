@@ -45,6 +45,7 @@
 | panels | 한 주장에 근거가 2–6가지 | 하나가 주인공이고 나머지는 덧붙임 → 그 패턴 + aside · kpis · 칸 6개 초과 → 장을 나눔 |
 | gantt | 기간 막대가 겹치는 일정 | 날짜 점만 있거나 일정 3개 이하 → timeline · 행 14개 초과 → 묶거나 나눔 |
 | agenda | 챕터와 절 목록 | 챕터 하나 → section · 목차가 아닌 나열 → cards · panels(list) |
+| showcase | 그림 한 장이 주인공이다 | 근거 여럿 중 하나 · 볼 곳을 짚음 → panels(image) · 사람 → team |
 
 ## 보류한 유형
 

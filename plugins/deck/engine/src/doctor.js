@@ -4,10 +4,10 @@ import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { IS_PLUGIN, ROOT, loadTokens } from './tokens.js';
+import { IS_PLUGIN, ROOT, loadTokens, venvPython } from './tokens.js';
 import { BUNDLED_FONTS, bundledFontFile, installedFontFile, loadFont } from './fonts.js';
 
-const VENV_PY = path.join(ROOT, '.venv', 'bin', 'python');
+const VENV_PY = venvPython();
 const run = (cmd, args, opts = {}) => {
   try {
     return { ok: true, out: execFileSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], ...opts }).trim() };
@@ -123,8 +123,12 @@ export async function doctor({ live = false } = {}) {
   if (office === 'mac') {
     const v = run('defaults', ['read', path.join(app, 'Contents', 'Info.plist'), 'CFBundleShortVersionString']);
     add('PASS', `PowerPoint 연동 mac ${v.ok ? v.out : ''}`, 'PDF · 실제 줄바꿈 조회 · 재저장 검사에 씀');
-  } else if (office === 'win') add('WARN', 'PowerPoint 연동 win', 'Windows 연동은 준비 중 — deck pdf가 실패합니다. deck.config.yaml office: none으로 PPTX만 만드세요');
-  else add(optional(false), 'PowerPoint 연동 없음(none)', 'PPTX까지 만들고 시안은 미리보기 그림으로 보여 줍니다. PDF · 실제 줄바꿈 검사는 건너뜁니다(PDF는 PowerPoint에서 직접 저장)');
+  } else if (office === 'win') add('WARN', 'PowerPoint 연동 win(시험 중)', 'Windows 실기 확인 전입니다 — PDF · 실제 줄바꿈 조회 · 장 그림을 PowerPoint로 만들고, 실패하면 PowerPoint 없이 이어 갑니다. 끄려면 deck.config.yaml office: none');
+  else {
+    add(optional(false), 'PowerPoint 연동 없음(none)', 'PPTX까지 만들고 시안은 미리보기 그림으로 보여 줍니다. PDF · 실제 줄바꿈 검사는 건너뜁니다(PDF는 PowerPoint에서 직접 저장)');
+    const { BACKENDS } = await import('./office/index.js');
+    if (BACKENDS.win.available()) add('INFO', 'Windows PowerPoint 연동 — 시험 중', '이 PC에 PowerPoint가 있습니다. 켜려면 deck.config.yaml에 office: win(실패하면 PowerPoint 없이 이어 갑니다)');
+  }
   if (office === 'mac') {
     const { probeFolder, FOLDER_WAITING, FOLDER_DENIED } = await import('./office/mac.js');
     const f = await probeFolder(5000);
@@ -156,8 +160,8 @@ export async function doctor({ live = false } = {}) {
 
 export async function selftest({ live = false } = {}) {
   console.log('1) 단위 시험(node --test)');
-  const t = spawnSync(process.execPath, ['--test', 'test/*.test.js'], { stdio: 'inherit', cwd: path.join(ROOT, 'engine') });
-  if (t.status !== 0) {
+  const { runUnitTests } = await import('./testrun.js');
+  if (runUnitTests() !== 0) {
     console.log('단위 시험 실패');
     return 1;
   }
@@ -169,6 +173,8 @@ export async function selftest({ live = false } = {}) {
   const { main } = await import('./cli.js');
   let code = 0;
   const dirs = [];
+  // 결과 덱은 들여다보라고 남기되 마지막 실행 것만 — 지난 실행의 시험 덱은 지운다(쌓이지 않게)
+  for (const n of fs.readdirSync(os.tmpdir())) if (/^deck-selftest-(all-patterns|dense)-[A-Za-z0-9]{6}$/.test(n)) fs.rmSync(path.join(os.tmpdir(), n), { recursive: true, force: true });
   for (const [i, name] of ['all-patterns', 'dense'].entries()) {
     console.log(`\n${i + 2}) 시험 덱 ${name} 렌더(PowerPoint)`);
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), `deck-selftest-${name}-`));

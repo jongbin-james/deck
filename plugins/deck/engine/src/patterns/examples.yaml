@@ -4,7 +4,7 @@
   pattern: cover
   title: 2027년 중고 거래 사업 계획
   subtitle: 검수 센터 확장과 자동 견적 전면 도입
-  meta: [2027년 1월, 사업기획팀]   # 줄마다 한 정보
+  meta: [2027년 1월, 사업기획팀]
 
 - id: s02
   pattern: agenda
@@ -280,6 +280,25 @@
       - { label: 회원 정보 이전, start: "2027-05-17", end: "2027-05-28", group: 이전, note: 12일 }
       - { label: 정식 출시, at: "2027-06-01", group: 이전 }   # 이정표(마름모)
   footnotes: [F-30]
+
+- id: s24a
+  pattern: showcase
+  section: 제품
+  title: 사진만 올리면 바로 나오는 견적
+  lead: 판매자가 올린 사진에서 상태를 읽어 시세를 바로 보여 줍니다
+  showcase:
+    src: 03_spec/assets/app-quote.png    # 실제 화면 · 실제 사진만. fit: contain이면 다 보이게(화면 갈무리), 기본은 채우고 넘치는 쪽을 자름
+    caption: 판매자 앱의 견적 화면
+    items:                               # 0–3개 — 그림이 말하는 것을 되풀이하지 않는다
+      - { label: 사진으로 매기는 상태 등급, desc: 앞뒤와 흠집을 찍으면 등급을 매깁니다 }
+      - { label: 최근 거래에서 온 시세, desc: 같은 등급의 최근 거래를 보여 줍니다 }
+
+- id: s24b
+  pattern: quote
+  title: 견적을 기다리던 이틀이 사라지니 올리는 물건이 두 배가 됐습니다   # 실제로 한 말만 — 따옴표는 엔진이 그린다
+  by: 김가나
+  role: 서울의 개인 판매자
+  # photo: 03_spec/assets/stock/desk.jpg — 전면 사진(분위기 사진). 틀 장(cover · section · statement · closing)도 같다
 
 - id: s25
   pattern: team

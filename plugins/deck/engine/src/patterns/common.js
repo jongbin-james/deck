@@ -4,7 +4,9 @@ import { resolveIcon } from '../icons.js';
 
 /**
  * 텍스트 요소 하나. box = { x, y, w, h? } (h가 없으면 잰 높이)
- * opts = { maxLines, balance, weight, color, strongColor, align, valign, placeholder, shape, inset, paraGap, measureW, nowrap }
+ * opts = { maxLines, balance, weight, color, strongColor, align, valign, placeholder, shape, inset, paraGap, measureW, nowrap, src }
+ * src: 문단마다 이 글이 온 원본 칸 경로(그 장 기준, 예 ['title']) — 비우면 글이 같은 칸을 찾아 붙인다(srcmap.js). 지어낸 글은 [null]
+ * srcSame: 이 글이 같은 값을 가진 이웃 칸 여럿을 함께 대표한다(간트 묶음 이름 = 그 묶음 모든 행의 group) — 고치면 함께 바뀐다
  * strongColor: **강조** 글 색. 비우면 color, 그것도 없으면 역할 기본(본문 = emphasis.strong-ink · 제목 = emphasis.title-strong)
  * nowrap: PowerPoint 줄바꿈을 끈다(wrap="none") — 한 줄로만 쓰는 큰 숫자·단위. 측정 오차로 「1,07 / 0」처럼 갈라지지 않게
  * measureW: 줄바꿈을 잴 폭(상자보다 좁게 — 균형 줄을 <a:br/>로 고정할 때)
@@ -25,6 +27,8 @@ export function text(ctx, id, role, box, paras, opts = {}) {
     x: box.x, y: box.y, w: box.w, h: box.h ?? lay.height + inset[2] + inset[3],
     layout: lay, align: opts.align, valign: opts.valign, balance: opts.balance,
     placeholder: opts.placeholder, shape: opts.shape, inset: opts.inset, nowrap: !!opts.nowrap,
+    ...(opts.src ? { src: opts.src } : {}),
+    ...(opts.srcSame ? { srcSame: true } : {}),
   };
 }
 
@@ -52,27 +56,33 @@ export function tone(ctx, dark) {
 export function header(ctx, s) {
   const { grid, tokens } = ctx;
   const els = [];
-  if (s.section) {
+  const tb = grid.titleBox; // 회사 양식의 제목 자리 — 있으면 제목은 그 자리에, 부제는 양식의 제목 영역 아래에 놓는다
+  if (s.section && (!tb || grid.label)) {
     const ls = tokens.style('caption').lineSpacing;
     // chrome: 모든 장에 같은 자리로 되풀이되는 머리 — 크기 단계(DS-10)에 세지 않는다(출처 줄과 같다)
     els.push({
-      ...text(ctx, `${s.id}.section`, 'caption', { x: grid.mx, y: grid.titleY - grid.labelGap - ls, w: grid.span(0, 8).w }, [s.section], {
-        maxLines: 1, weight: tokens.fm.weights.label, color: tokens.fm.emphasis['section-label'],
+      ...text(ctx, `${s.id}.section`, 'caption', { x: tb ? tb.x + tb.inset[0] : grid.mx, y: grid.titleY - grid.labelGap - ls, w: grid.span(0, 8).w }, [s.section], {
+        maxLines: 1, weight: tokens.fm.weights.label, color: tokens.fm.emphasis['section-label'], src: ['section'],
       }),
       chrome: true,
     });
   }
   const ts = tokens.style('title');
-  const title = text(ctx, `${s.id}.title`, 'title', { x: grid.mx, y: grid.titleY, w: grid.titleW, h: ts.lineSpacing * 2 }, [s.title], {
-    balance: true, maxLines: 2, placeholder: 'title',
-  });
+  const title = tb
+    ? text(ctx, `${s.id}.title`, 'title', { x: tb.x, y: tb.y, w: tb.w, h: tb.h }, [s.title], {
+      balance: true, maxLines: tb.maxLines, placeholder: 'title', src: ['title'], inset: tb.inset, valign: tb.valign, align: tb.align,
+    })
+    : text(ctx, `${s.id}.title`, 'title', { x: grid.mx, y: grid.titleY, w: grid.titleW, h: ts.lineSpacing * 2 }, [s.title], {
+      balance: true, maxLines: 2, placeholder: 'title', src: ['title'],
+    });
+  if (tb && tb.maxLines === 1 && title.layout.overflow) ctx.issue('error', title.id, '회사 양식의 제목 자리는 한 줄입니다 — 제목을 한 줄에 들어가게 줄입니다', 'DS-12');
   els.push(title);
-  let bottom = grid.titleY + title.layout.lines * ts.lineSpacing;
+  let bottom = tb ? grid.headBase : grid.titleY + title.layout.lines * ts.lineSpacing;
   if (s.lead) {
-    const y = bottom + grid.leadGap;
+    const y = tb ? grid.leadY : bottom + grid.leadGap;
     // 부제는 2줄까지 — 2줄은 제목이 1줄일 때만(DS-12). 2줄이면 균형 줄바꿈을 고정한다
     const leadMax = leadLines(title.layout.lines);
-    const lead = text(ctx, `${s.id}.lead`, 'body', { x: grid.mx, y, w: grid.contentW }, [s.lead], { maxLines: leadMax, balance: leadMax > 1, color: 'ink-2' });
+    const lead = text(ctx, `${s.id}.lead`, 'body', { x: grid.mx, y, w: grid.contentW }, [s.lead], { maxLines: leadMax, balance: leadMax > 1, color: 'ink-2', src: ['lead'] });
     els.push(lead);
     bottom = y + lead.h;
   }
@@ -93,6 +103,8 @@ export function headBottom(ctx, s) {
  */
 export function deckContentTop(ctx, slides) {
   const { grid, tokens } = ctx;
+  // 회사 양식: 덱에서 가장 긴 머리(부제 0~2줄) 아래에 기준 간격을 두고 본문을 시작한다 — 한 덱의 시작선은 그대로 하나
+  if (grid.titleBox && ctx.deck?.head !== 'fixed' && slides.length) return Math.round(Math.max(grid.headBase, ...slides.map((s) => headBottom(ctx, s))) + grid.headGap);
   if (!grid.contentLift || ctx.deck?.head === 'fixed' || !slides.length) return grid.contentTop;
   const ref = grid.titleY + 2 * tokens.style('title').lineSpacing + grid.leadGap + tokens.style('body').lineSpacing;
   const max = Math.max(...slides.map((s) => headBottom(ctx, s)));

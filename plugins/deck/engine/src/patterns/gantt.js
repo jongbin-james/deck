@@ -115,7 +115,7 @@ export function drawGantt(ctx, sid, g, A) {
     const mid = y + rowH / 2;
     const rid = `${id}.row${k + 1}`;
     if (ln.group) {
-      els.push(text(ctx, `${rid}.group`, role, { x: A.x, y: mid - ls / 2, w: labelW }, [ln.group], { maxLines: 1, weight: tokens.fm.weights.strong, color: 'ink' }));
+      els.push(text(ctx, `${rid}.group`, role, { x: A.x, y: mid - ls / 2, w: labelW }, [ln.group], { maxLines: 1, weight: tokens.fm.weights.strong, color: 'ink', srcSame: true }));
       return;
     }
     const r = ln.task;

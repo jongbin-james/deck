@@ -10,16 +10,20 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import JSZip from 'jszip';
-import { ROOT, loadTokens } from './tokens.js';
+import { ROOT, loadTokens, venvPython } from './tokens.js';
+import { loadTemplate } from './template.js';
+import { templateProblems } from './post/template.js';
 import { loadSpec } from './spec.js';
 import { loadFacts } from './facts.js';
 import { midWordBreaks } from './measure.js';
 import { lineWidth } from './text.js';
-import { missingFonts } from './fonts.js';
+import { familyNamesOf, missingFonts } from './fonts.js';
+import { officeFontDirs } from './office/index.js';
 import { pathDescrs } from './post/index.js';
 import { waterfallSeries, isShapeChart, chartFacts, matchChartFacts } from './charts.js';
+import { decodePNG, luminance, rgbOf } from './png.js';
 
-const PY = path.join(ROOT, '.venv/bin/python');
+const PY = venvPython();
 const VALIDATE = path.join(ROOT, 'engine/vendor/anthropic-pptx/office/validate.py');
 
 const item = (id, title) => ({ id, title, status: 'PASS', details: [] });
@@ -79,7 +83,8 @@ export async function check({ deckDir, outDir, specPath, qaDir }) {
   const sessionFile = path.join(outDir, 'session.json');
   const session = fs.existsSync(sessionFile) ? JSON.parse(fs.readFileSync(sessionFile, 'utf8')) : null;
   const { spec } = loadSpec(specPath);
-  const tokens = loadTokens({ deck: spec.deck });
+  const template = loadTemplate(deckDir, spec.deck.template);
+  const tokens = loadTokens({ deck: spec.deck, template });
   const store = loadFacts(deckDir);
   const zip = await zipOf(pptx);
   const names = Object.keys(zip.files);
@@ -98,6 +103,16 @@ export async function check({ deckDir, outDir, specPath, qaDir }) {
     } catch (e) {
       fail(r, `${e.stdout || ''}${e.stderr || ''}`.trim().slice(0, 2000));
     }
+    results.push(r);
+  }
+
+  // ①-2 회사 양식(deck.template): 회사 마스터 · 레이아웃 위에 있고, 본문이 양식의 자리 안에 있는가
+  if (template) {
+    const r = item('template', `회사 양식(${template.source}) 위에 만들었는가`);
+    const probs = await templateProblems(zip, template, layout);
+    for (const p of probs.slice(0, 12)) fail(r, p);
+    if (probs.length > 12) r.details.push(`… 외 ${probs.length - 12}건`);
+    if (!probs.length) r.details.push(`장 ${layout.slides.length}장이 회사 레이아웃을 씁니다`);
     results.push(r);
   }
 
@@ -274,7 +289,14 @@ export async function check({ deckDir, outDir, specPath, qaDir }) {
     if (missing.length) warn(r, `${[...new Set(missing.map((m) => m.label))].join(' · ')} 서체가 이 PC에 설치돼 있지 않습니다 — PowerPoint가 다른 서체로 그려 줄바꿈과 글자 모양이 다릅니다. 글을 고치기 전에 서체부터 설치하세요(deck doctor)`);
     if (out != null) {
       const used = [...new Set(out.split('\n').slice(2).map((l) => l.split(/\s+/)[0]).filter(Boolean).map((n) => n.replace(/^[A-Z]{6}\+/, '')))];
-      const bad = used.filter((n) => !allowed.has(n));
+      // 회사 양식의 글(쪽번호 · 바닥글 · 레이아웃에 적힌 글)은 양식이 정한 서체로 그려진다 — 그 서체는 허용
+      const face = (v) => String(v || '').toLowerCase().replace(/[\s_-]/g, '');
+      const tplFaces = template ? (template.fonts?.faces || [template.fonts?.title, template.fonts?.body]).filter(Boolean).map(face) : [];
+      const fromTemplate = (n) => tplFaces.length > 0 && (tplFaces.some((f) => face(n).startsWith(f)) || familyNamesOf(n, officeFontDirs()).some((fam) => tplFaces.includes(face(fam))));
+      const outside = used.filter((n) => !allowed.has(n));
+      const tplUsed = outside.filter(fromTemplate);
+      if (tplUsed.length) r.details.push(`회사 양식이 정한 서체(쪽번호 · 바닥글 · 양식에 적힌 글): ${tplUsed.join(', ')}`);
+      const bad = outside.filter((n) => !tplUsed.includes(n));
       if (bad.length) fail(r, `허용 밖 서체: ${bad.join(', ')} — 글꼴에 없는 글자(한자 등)이거나 서체 지정 누락`);
       else r.details.push(`사용 서체: ${used.join(', ')}`);
     } else if (!fs.existsSync(pdf)) {
@@ -309,13 +331,19 @@ export async function check({ deckDir, outDir, specPath, qaDir }) {
     const r = item('layout', '글상자 겹침 · 안전 영역');
     const [W, H] = layout.canvas;
     const mx = tokens.fm.grid['margin-x'];
+    const mr = tokens.fm.grid['margin-right'] ?? mx;
     for (const sl of layout.slides) {
       const texts = sl.elements.filter((e) => e.kind === 'text');
+      // 회사 양식: 틀 장(표지 · 간지 · 맺음)은 글 자리를 양식이 정한다 — 슬라이드 안에만 있으면 된다
+      const frame = template && /^TPL_/.test(sl.master || '');
       for (const e of sl.elements) {
         const [x, y, w, h] = e.box;
         // 강조 칸 면(decor)은 칸 바깥으로 gap의 절반만큼 넓혀 글 줄을 맞춘다 — 여백 안으로 그만큼은 허용
         const slack = e.decor ? (tokens.fm.panel?.gap ?? 0) / 2 : 0;
-        if (x < mx - slack - 1 || x + w > W - mx + slack + 1 || y < 0 || y + h > H) warn(r, `${sl.id} ${e.id}: 안전 영역 밖 [${e.box.join(', ')}]`);
+        // 회사 양식의 제목은 양식의 제목 자리에 놓인다(본문 여백과 다를 수 있다)
+        const [l, rt] = frame || (template && e.placeholder) ? [0, W] : [mx - slack - 1, W - mr + slack + 1];
+        if (e.bleed) continue; // 가장자리까지 가는 면 · 전면 사진(틀 장 색면 · 머리 띠 · photo)
+        if (x < l || x + w > rt || y < 0 || y + h > H) warn(r, `${sl.id} ${e.id}: 안전 영역 밖 [${e.box.join(', ')}]`);
       }
       for (let i = 0; i < texts.length; i++) {
         for (let j = i + 1; j < texts.length; j++) {
@@ -344,6 +372,41 @@ export async function check({ deckDir, outDir, specPath, qaDir }) {
   {
     const r = item('layout', `글 간격 ${tokens.fm.grid['text-gap'] ?? 0}pt 이상(DS-35)`);
     for (const g of textGaps(layout, tokens)) fail(r, `${g.slide}: ${g.a} ↔ ${g.b} ${g.gap < 0 ? `글자 겹침 ${-g.gap}` : `간격 ${g.gap}`}pt`);
+    results.push(r);
+  }
+
+  // ⑦-3 전면 사진 위 글(DS-54) — PowerPoint가 그린 장 그림에서 잰다: 글 상자 안에서 글 색과 밝기 비가 모자란 화소의 몫
+  // (어두운 막이 그려지지 않았거나 모습이 막을 옅게 바꿨을 때 드러난다. 미리보기 그림으로는 판정하지 않는다)
+  {
+    const r = item('photo', '전면 사진 위 글(DS-54)');
+    const photos = layout.slides.filter((sl) => sl.elements.some((e) => e.kind === 'image' && e.bleed));
+    const P = tokens.fm.photo;
+    const inkL = luminance(...rgbOf(tokens.color('dark-ink')));
+    const dimL = (inkL + 0.05) / P['min-contrast'] - 0.05; // 바탕이 이보다 밝으면 비가 모자란다
+    let seen = 0;
+    for (const sl of session?.skipped ? [] : photos) {
+      const file = qaDir && path.join(qaDir, 'png', `slide-${String(sl.n).padStart(2, '0')}.png`);
+      if (!file || !fs.existsSync(file)) continue;
+      const img = decodePNG(fs.readFileSync(file));
+      const k = img.width / layout.canvas[0];
+      seen += 1;
+      for (const e of sl.elements.filter((x) => x.kind === 'text')) {
+        const [x, y, w, h] = (e.content || e.box).map((v) => Math.round(v * k));
+        let dim = 0;
+        let all = 0;
+        for (let py = Math.max(0, y); py < Math.min(img.height, y + h); py += 2) {
+          for (let px = Math.max(0, x); px < Math.min(img.width, x + w); px += 2) {
+            const i = (py * img.width + px) * 4;
+            all += 1;
+            if (luminance(img.rgba[i], img.rgba[i + 1], img.rgba[i + 2]) > dimL) dim += 1;
+          }
+        }
+        if (all && dim / all > P['max-dim-share']) warn(r, `${sl.id} ${e.id}: 글 뒤가 밝아 읽기 어렵습니다(글 자리의 ${Math.round((dim / all) * 100)}%가 밝기 비 ${P['min-contrast']} 미만) — 사진을 바꾸거나 어두운 쪽으로 자릅니다`);
+      }
+    }
+    if (!photos.length || !seen) r.status = 'SKIP';
+    if (photos.length && !seen) r.details.push(session?.skipped ? 'PowerPoint 연동 없음 — 장 그림으로 재지 않음' : '장 그림 없음 — deck shots 뒤에 다시');
+    else if (seen && r.status === 'PASS') r.details.push(`사진 장 ${seen}개`);
     results.push(r);
   }
 

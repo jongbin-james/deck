@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import * as yaml from 'js-yaml';
 import Ajv2019 from 'ajv/dist/2019.js';
-import { LOOKS, SIZES } from './tokens.js';
+import { LOOKS, SIZES, GENRES } from './tokens.js';
 import { briefChoices } from './intake.js';
 import { PATTERNS, COMMON_FIELDS } from './patterns/index.js';
 
@@ -34,6 +34,7 @@ export function deckSchema() {
         properties: {
           title: { type: 'string' },
           type: { type: 'string' },
+          genre: { enum: GENRES }, // 장르(design/genres) — 비우면 type에서(ir · product → pitch, training → training, 그 밖 report)
           mode: { enum: briefChoices('mode') },
           accent: { type: 'string', pattern: '^#?[0-9A-Fa-f]{6}$' },
           accentSoft: { type: 'string', pattern: '^#?[0-9A-Fa-f]{6}$' },
@@ -48,6 +49,7 @@ export function deckSchema() {
           citations: { enum: briefChoices('citations') }, // chapter = 「챕터-순번」 위첨자 + 출처 표 · footer = 장 아래 출처 줄 · none = 화면에 표기 안 함(사실 연결은 그대로 검사)
           logo: { type: 'string' }, // 표지 · 맺음 장 로고(DS-37) — 브리프 brand.logo 경로
           'logo-dark': { type: 'string' }, // 어두운 맺음 · 간지 장용 밝은 로고(선택)
+          template: { type: 'string' }, // 회사 양식(bin/deck template이 만든 brand/template.yaml) — 그 마스터 · 레이아웃 위에 만든다
           titles: { enum: ['phrase', 'sentence'] }, // 제목 체계(CP-01) — 비우면 phrase(핵심구 제목 + 주장 부제). sentence = 새 체계 전 덱(주장 문장 제목)
         },
       },

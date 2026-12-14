@@ -19,6 +19,7 @@ brand:
   accent: ""             # 포인트 컬러 6자리 hex. 브랜드 색 → 없으면 Tailwind 팔레트(v3) 600 계열 → 비우면 무채색(잉크) 강조
   display_font: ""       # 제목 서체(DESIGN.md §3.4). 비우면 Pretendard
   logo: ""               # 00_inbox/ 안 로고 파일 경로(PNG · JPG) — 표지 · 맺음 장에 들어간다(deck.logo)
+  template: ""           # 회사 양식(brand/template.yaml — bin/deck template이 만든다). 적으면 그 양식의 마스터 · 레이아웃 위에 만든다(deck.template)
 confidential_terms: []   # 웹 검색에 넣으면 안 되는 말 — 미공개 회사·제품·고객 이름, 내부 수치. 리서치를 고르면 반드시 확인
 ---
 

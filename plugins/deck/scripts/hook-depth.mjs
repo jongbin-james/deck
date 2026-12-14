@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // 작업 깊이 훅 — 덱마다 고른 작업 깊이(brief.md effort: high · medium · low)가 스킬 · 실행자의 추론 깊이에 걸리게 한다.
 //   높음(기본)이면 아무것도 하지 않는다. 중간은 한 단계, 낮음은 두 단계 내린다(맨 아래는 low).
+//   빠른 모드(brief.md flow: quick)는 목차 스킬(deck-storyline)만 한 단계 더 내린다 — 목차를 따로 확인받지 않고 시안에서 함께 보므로 먼저 그림까지 간다.
 //
 // - PostToolUse(Skill): 앞머리에 effort가 있는 스킬을 부른 직후 「effort-<값> 스킬을 이어 부르라」를 맥락에 넣는다.
 //   스킬 effort는 실행 중에 바꿀 수 없어서, 마지막에 부른 스킬의 effort가 이기는 동작을 쓴다(library/tech-notes.md 「작업 화면 훅」).
@@ -35,21 +36,25 @@ const first = (...files) => files.map(read).find(Boolean) || '';
 
 const payload = readPayload();
 const deck = payload && currentDeck(String(payload.session_id || ''));
-const depth = deck ? field(read(path.join(deck, 'brief.md')), 'effort') : '';
+const brief = deck ? read(path.join(deck, 'brief.md')) : '';
+const depth = field(brief, 'effort');
 const d = SHIFT[depth] || 0;
+const quick = field(brief, 'flow') === 'quick';
 
-if (d) {
+if (d || quick) {
   const out = (o) => process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: payload.hook_event_name, ...o } }));
   if (payload.hook_event_name === 'PostToolUse' && payload.tool_name === 'Skill') {
     const name = bare(payload.tool_input?.skill);
     const from = name && !name.startsWith('effort-') ? field(first(path.join(HERE, 'skills', name, 'SKILL.md'), path.join(HERE, '.claude', 'skills', name, 'SKILL.md'), path.join(ROOT, '.claude', 'skills', name, 'SKILL.md')), 'effort') : '';
     if (LEVELS.includes(from)) {
-      const to = shifted(from, d);
+      const extra = quick && name === 'deck-storyline' ? -1 : 0;
+      const to = shifted(from, d + extra);
       const skill = `${PLUGIN ? 'deck:' : ''}effort-${to}`;
-      if (to !== from) out({ additionalContext: `[작업 깊이] 이 덱(${path.basename(deck)})은 작업 깊이 「${LABEL[depth]}」입니다. 지금 바로 Skill 「${skill}」을 부른 뒤 ${name} 절차를 이어 가세요(추론 깊이 ${from} → ${to}).` });
+      const why = [d ? `작업 깊이 「${LABEL[depth]}」` : '', extra ? '빠른 모드(목차는 한 단계 낮게)' : ''].filter(Boolean).join(' · ');
+      if (to !== from) out({ additionalContext: `[작업 깊이] 이 덱(${path.basename(deck)})은 ${why}입니다. 지금 바로 Skill 「${skill}」을 부른 뒤 ${name} 절차를 이어 가세요(추론 깊이 ${from} → ${to}).` });
     }
   }
-  if (payload.hook_event_name === 'PreToolUse' && payload.tool_name === 'Agent') {
+  if (d && payload.hook_event_name === 'PreToolUse' && payload.tool_name === 'Agent') {
     const ti = payload.tool_input || {};
     const name = bare(ti.subagent_type);
     const base = name && !ti.effort ? field(first(path.join(HERE, 'agents', `${name}.md`), path.join(HERE, '.claude', 'agents', `${name}.md`), path.join(ROOT, '.claude', 'agents', `${name}.md`)), 'effort') : '';

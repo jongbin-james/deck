@@ -13,15 +13,34 @@ on run argv
 	set vPdfFile to POSIX file vPdfPath
 	if vRtPath is not "" then set vRtFile to POSIX file vRtPath
 	set vText to ""
+	set vStem to vFileName
+	if vStem ends with ".pptx" then set vStem to text 1 thru -6 of vStem
 	tell application "Microsoft PowerPoint"
 		with timeout of 3600 seconds
 		set vOpenBefore to count of presentations
+		set vNamesBefore to {}
+		repeat with vI from 1 to vOpenBefore
+			set end of vNamesBefore to (name of presentation vI)
+		end repeat
 		open vInFile
 		set vPres to missing value
 		repeat with vI from 1 to count of presentations
 			if (name of presentation vI) is vFileName then set vPres to presentation vI
 		end repeat
-		if vPres is missing value then error "열린 프레젠테이션을 찾지 못했습니다: " & vFileName
+		if vPres is missing value then
+			-- 파일이 손상됐다고 보면 PowerPoint는 「이름 - 복구됨」 사본으로 연다. 그 사본이 열린 채 남으면 다음 열기가 모두 막힌다 —
+			-- 이 세션이 연 것(열기 전에는 없던 이름 + 우리 파일 이름으로 시작)만 저장 없이 닫고 알린다
+			set vRepaired to false
+			repeat with vI from (count of presentations) to 1 by -1
+				set vName to (name of presentation vI)
+				if (vName starts with vStem) and (vNamesBefore does not contain vName) then
+					close presentation vI saving no
+					set vRepaired to true
+				end if
+			end repeat
+			if vRepaired then error "PowerPoint가 이 파일을 손상된 것으로 보고 복구본으로 열었습니다(복구본은 닫았습니다) — 만든 PPTX의 구조에 문제가 있습니다: " & vFileName
+			error "열린 프레젠테이션을 찾지 못했습니다: " & vFileName
+		end if
 		set vText to vText & "META" & tab & vOpenBefore & tab & (count of slides of vPres) & linefeed
 		if vDoQuery then
 			repeat with vS from 1 to count of slides of vPres

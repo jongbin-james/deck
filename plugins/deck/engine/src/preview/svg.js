@@ -150,7 +150,7 @@ const strokeOf = (cv, l) => (l ? ` stroke="${cv.color(l.color)}" stroke-width="$
 const fillOf = (cv, f) => (f ? cv.color(f) : 'none');
 function drawRect(cv, el, fill, line, radius) {
   const r = radius ? Math.min(radius, el.w / 2, el.h / 2) : 0;
-  cv.push(`<rect x="${n2(el.x)}" y="${n2(el.y)}" width="${n2(el.w)}" height="${n2(el.h)}"${r ? ` rx="${n2(r)}"` : ''} fill="${fillOf(cv, fill)}"${strokeOf(cv, line)}/>`);
+  cv.push(`<rect x="${n2(el.x)}" y="${n2(el.y)}" width="${n2(el.w)}" height="${n2(el.h)}"${r ? ` rx="${n2(r)}"` : ''} fill="${fillOf(cv, fill)}"${el.alpha != null ? ` fill-opacity="${el.alpha / 100}"` : ''}${strokeOf(cv, line)}/>`);
 }
 
 const DASH = { dash: [4, 3], sysDash: [3, 1], sysDot: [1, 1], lgDash: [8, 3], dashDot: [4, 3, 1, 3], lgDashDot: [8, 3, 1, 3] };
@@ -222,6 +222,8 @@ function drawTable(cv, el) {
 /** 장 하나 → SVG 글. slide = { els, master, n } · footnote(사실 ID) → 번호|null */
 export function slideSvg({ els, master, n }, { tokens, grid, footnote }) {
   const cv = new Canvas(tokens);
+  const tpl = tokens.template?.roles?.[TPL_ROLE[master]] || null;
+  if (tpl) templateBackdrop(cv, tokens.template, tpl, grid);
   for (const el of els) {
     switch (el.kind) {
       case 'text': {
@@ -265,9 +267,33 @@ export function slideSvg({ els, master, n }, { tokens, grid, footnote }) {
   }
   if (master === 'CONTENT') {
     const st = tokens.style('source');
-    cv.line(String(n), grid.W - grid.mx, grid.footerY + grid.footerH - st.lineSpacing + baselineOf(st), st, 'right'); // 쪽 번호 — 마스터에 있는 칸
+    // 쪽 번호 — 마스터에 있는 칸. 회사 양식이면 양식의 쪽 번호 자리에(없으면 그리지 않는다)
+    const nb = tpl?.number?.box;
+    if (nb) cv.line(String(n), nb[0] + nb[2] - 4, nb[1] + (nb[3] - st.lineSpacing) / 2 + baselineOf(st), st, 'right');
+    else if (!tpl) cv.line(String(n), grid.right, grid.footerY + grid.footerH - st.lineSpacing + baselineOf(st), st, 'right');
   }
-  return cv.svg(grid.W, grid.H, cv.color(master === 'FRAME_DARK' ? 'dark-bg' : 'bg'));
+  return cv.svg(grid.W, grid.H, tpl ? `#${tpl.bg || 'FFFFFF'}` : cv.color(master === 'FRAME_DARK' ? 'dark-bg' : 'bg'));
+}
+
+/** 마스터 이름 → 회사 양식 역할 */
+const TPL_ROLE = { CONTENT: 'content', TPL_COVER: 'cover', TPL_SECTION: 'section', TPL_CLOSING: 'closing' };
+
+/** 회사 양식의 바탕(그림 · 색 도형 · 선 · 로고)을 어림으로 깐다 — 보기용. 실제 모양은 PowerPoint가 양식의 레이아웃으로 그린다 */
+function templateBackdrop(cv, template, role, grid) {
+  const dir = path.dirname(path.dirname(template.file)); // …/brand/template.yaml → 덱 폴더
+  const img = (rel, [x, y, w, h], fit) => {
+    const file = path.join(dir, rel);
+    if (!fs.existsSync(file)) return;
+    const data = `data:${MIME[path.extname(file).toLowerCase()] || 'image/png'};base64,${fs.readFileSync(file).toString('base64')}`;
+    cv.push(`<image href="${attr(data)}" x="${n2(x)}" y="${n2(y)}" width="${n2(w)}" height="${n2(h)}" preserveAspectRatio="${fit}"/>`);
+  };
+  if (role.bgFile) img(role.bgFile, [0, 0, grid.W, grid.H], 'xMidYMid slice');
+  for (const d of role.decor || []) {
+    const [x, y, w, h] = d.box;
+    if (d.file) img(d.file, d.box, 'none');
+    else if (d.kind === 'line' || (d.stroke && (w < 1 || h < 1))) cv.push(`<line x1="${n2(x)}" y1="${n2(y)}" x2="${n2(x + w)}" y2="${n2(y + h)}" stroke="#${d.stroke || 'BBBBBB'}" stroke-width="${n2(d.strokeW || 0.75)}"/>`);
+    else if (d.fill) cv.push(`<rect x="${n2(x)}" y="${n2(y)}" width="${n2(w)}" height="${n2(h)}" fill="#${d.fill}"/>`);
+  }
 }
 
 /** 줄 위에서 기준선까지 — 행간을 고정한 줄에서 PowerPoint는 남는 높이를 글자 위아래로 반씩 나눈다(실제 그림과 맞춰 본 값) */

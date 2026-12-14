@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-const SUB = new Set(['init', 'use', 'progress', 'done', 'reopen', 'wait', 'received', 'note', 'lint', 'facts', 'story', 'draft', 'brand', 'patterns', 'icons', 'logo', 'build', 'pdf', 'shots', 'preview', 'layout', 'check', 'render', 'snapshot', 'finalize', 'feedback', 'lessons', 'prune', 'doctor', 'studio', 'help']);
+const SUB = new Set(['init', 'use', 'progress', 'done', 'reopen', 'wait', 'received', 'note', 'lint', 'facts', 'story', 'draft', 'edit', 'import', 'brand', 'template', 'patterns', 'icons', 'logo', 'build', 'pdf', 'shots', 'preview', 'layout', 'check', 'render', 'snapshot', 'finalize', 'feedback', 'lessons', 'prune', 'doctor', 'studio', 'help']);
 const PROTECTED = /(^|[/\\])(progress\.json|feedback\.jsonl|feedback\.md|auto-report\.json|chat\.jsonl)$|[/\\](04_out|00_inbox|05_qa[/\\]review)([/\\]|$)/;
 
 /**
@@ -39,6 +39,14 @@ export function shellWords(cmd) {
   return words;
 }
 
+/** Windows의 Git Bash는 드라이브를 /c/Users/…로 적는다 — Node가 아는 꼴(C:\Users\…)로. 다른 운영체제 · 다른 꼴은 그대로 */
+export function fromShellPath(word, platform = process.platform) {
+  const m = platform === 'win32' ? /^\/([A-Za-z])(\/.*)?$/.exec(String(word)) : null;
+  return m ? `${m[1].toUpperCase()}:${(m[2] || '/').replace(/\//g, '\\')}` : word;
+}
+// Windows는 경로의 대소문자를 가리지 않는다
+const same = (p) => (process.platform === 'win32' ? p.toLowerCase() : p);
+
 /** 실제 경로(심볼릭 링크를 푼 것) — 아직 없는 파일은 있는 상위 폴더까지만 풀어 이어 붙인다 */
 export function realOf(file) {
   let dir = path.resolve(file);
@@ -51,16 +59,16 @@ export function realOf(file) {
   return path.join(fs.realpathSync(dir), ...rest);
 }
 export const inside = (dir, file) => {
-  const d = realOf(dir);
-  const f = realOf(file);
+  const d = same(realOf(dir));
+  const f = same(realOf(file));
   return f === d || f.startsWith(d + path.sep);
 };
 
 /** 엔진을 부르는 두 꼴 — 개발용 `bin/deck …`, 배포판 `node <플러그인>/engine/src/cli.js …`. 실제 경로가 이 엔진일 때만(이름만 같은 다른 프로그램은 아님) */
 function engineArgs(w, root, cwd) {
   const is = (word, ...parts) => {
-    const [a, b] = [path.resolve(cwd, word), path.join(root, ...parts)];
-    return /[/\\]/.test(word) && fs.existsSync(a) && fs.existsSync(b) && fs.realpathSync(a) === fs.realpathSync(b);
+    const [a, b] = [path.resolve(cwd, fromShellPath(word)), path.join(root, ...parts)];
+    return /[/\\]/.test(word) && fs.existsSync(a) && fs.existsSync(b) && same(fs.realpathSync(a)) === same(fs.realpathSync(b));
   };
   if (is(w[0], 'bin', 'deck')) return w.slice(1);
   if (w[0] === 'node' && w.length > 1 && is(w[1], 'engine', 'src', 'cli.js')) return w.slice(2);
@@ -80,7 +88,7 @@ export function isDeckCommand(cmd, { root, decksDir, deck, cwd }) {
     if (['note', 'wait', 'received'].includes(sub) && i === 0) return true;
     if (sub === 'feedback' && args[0] === 'add' && i === 1) return true;
     if (!/[/\\]|^\.\.?$/.test(a)) return true;
-    return [path.resolve(cwd, a), deck && path.resolve(deck, a)].filter(Boolean).some((f) => inside(decksDir, f));
+    return [path.resolve(cwd, fromShellPath(a)), deck && path.resolve(deck, fromShellPath(a))].filter(Boolean).some((f) => inside(decksDir, f));
   });
   return ok ? sub : '';
 }

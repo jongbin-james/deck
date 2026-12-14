@@ -38,8 +38,8 @@ type:                      # size는 pt. present = 발표형, read = 읽기형. 
   cover:   { font: display, weight: 600, leading: 1.2,  color: ink,   tracking: 0,     size: { present: 36, read: 30 } }
   title:   { font: display, weight: 600, leading: 1.25, color: ink,   tracking: 0,     size: { present: 28, read: 24 } }
   lead:    { font: text,    weight: 400, leading: 1.4,  color: ink-2, tracking: 0,     size: { present: 18, read: 15 } }   # 틀 장 보조 문장 · cover 크기 숫자의 단위 · 날짜. 본문 장 부제는 body 크기 + ink-2
-  body:    { font: text,    weight: 400, leading: 1.6,  color: ink-body, tracking: 0,  size: { present: 14, read: 12 } }
-  caption: { font: text,    weight: 400, leading: 1.4,  color: ink-2, tracking: 0,     size: { present: 12, read: 10 } }
+  body:    { font: text,    weight: 400, leading: 1.6,  color: ink-body, tracking: 0,  size: { present: 16, read: 12 } }   # 발표형 16 · 설명 13 — 2026-12-13 사용자 선택(14 · 12에서, 회의실 화면 가독)
+  caption: { font: text,    weight: 400, leading: 1.4,  color: ink-2, tracking: 0,     size: { present: 13, read: 10 } }
   source:  { font: text,    weight: 400, leading: 1.4,  color: ink-2, tracking: 0,     size: { present: 10, read: 9 } }
 weights:
   allowed: [300, 400, 500, 600]   # 300은 출처 위첨자 전용(cite.weight) — 본문 · 제목 역할에 쓰지 않는다
@@ -109,6 +109,8 @@ diagram:
   flow-gap: 32             # pt — 흐름(flow 장) 노드 사이(화살표 자리)
   flow-min: 96             # pt — 흐름 장 노드 최소 높이
   compare-gap: 48          # pt — 비교(compare) 칸 사이(바뀜 화살표 자리). kind: options면 card.gap
+  merge-gap: 48            # pt — 합류(merge) 출발 노드 → 가운데 → 결과 카드 사이(화살표 자리)
+  span-pad: 12             # pt — 타임라인 기간 띠(spans) 높이 = 본문 줄 높이 + 이만큼
   riser-fill: line-soft    # 계단의 올라간 높이(디딤판 아래) — 글 칸만 면으로 두고 오른 만큼은 옅게(backlog #73)
   riser-highlight: accent-soft   # 강조 단계의 올라간 높이
 emphasis:                  # DS-01 — 강조는 두 단계: 강조색(진한 면·숫자)과 그 옅은 면
@@ -197,7 +199,15 @@ image:                     # §8 그림 — 원본 비율을 지킨다(contain =
   edge-gap: 24             # pt — 칸 안에 다 보이게(contain) 놓은 그림이 옆 칸 끝선 · 칸 폭보다 이만큼 넘게, 그리고
   edge-ratio: 0.08         #   그림 높이 · 칸 폭의 이 비율 넘게 짧으면 빌드 주의(DS-50 — 끝선 어긋남)
   caption-gap: 4           # pt — 그림 아래 → 설명 글
+  team-photo: { present: 112, read: 96 }   # pt — 팀 장 사람 사진 한 변(정사각)
   mark: { line: accent, width: 2, dot: 18 }   # 사진 위 표지(panels 그림 칸 marks) — 강조색 테두리 굵기 pt · 번호 점 지름 pt. 강조 예산에 세지 않는다(DS-01)
+photo:                     # §8 사진 — 틀 장 전면 사진(cover · section · statement · closing · quote의 photo)과 큰 그림 장(showcase)
+  sub-gap: 16              # pt — 틀 장(표지 · 간지 · 진술) 제목 아래 → 부제 · 보조 문장
+  scrim: { color: dark-bg, opacity: 55 }   # 전면 사진 위 어두운 막 — color를 opacity%로 덮는다. 글(dark-ink)이 사진 위에서 읽히게(DS-54)
+  min-contrast: 3          # 사진 위 글 ↔ 글 뒤 바탕의 밝기 비. 실제 장 그림에서 재서 이보다 낮으면 check 주의(접근성 대비 기준이 아니다 — DS-02)
+  max-dim-share: 0.5       # 글 상자 화소 가운데 그 비에 못 미치는 몫이 이만큼을 넘으면 주의(글자 자신도 세므로 0보다 크다)
+  showcase: { cols: 8, item-gap: 32 }      # 큰 그림 장 — 그림 폭(격자 단 수 · 옆 글이 있을 때) · 옆 글 항목 사이(가운데에 가는 선)
+  quote: { mark-lift: 1.0, by-gap: 24 }    # 인용 장 — 따옴표를 인용문 위로 올리는 높이(number 줄 높이의 배수, 그 위에 grid.text-gap을 더 띄운다) · 인용문 아래 → 화자
 gantt:                     # §5 간트(gantt) — 일정 막대. 막대는 맥락 색, 강조 막대 · 이정표 하나만 강조색
   max-rows: 10             # 조밀 14
   bar: chart-context
@@ -235,6 +245,21 @@ density:                   # §4.2 조밀 읽기형 — deck.density: dense(read
     kpi:     { max-items: 6, pad: { read: 8 }, gap: 12, below: 16 }
     panel:   { max-cells: 6, gap: 16 }
     gantt:   { max-rows: 14 }
+genre:                     # 덱 장르(deck.genre — 비우면 deck.type에서: ir · product → pitch, training → training, 그 밖 report). design/genres/*.yaml이 이 묶음만 덮는다
+  empty-part: 3            # 본문 위 · 가운데 · 아래 빈 띠가 본문 높이 ÷ 이 수보다 크면 주의(DS-41)
+  card-desc-lines: 0       # 카드 설명 줄 수 한도 — 넘으면 빌드 주의(DS-42). 0이면 재지 않는다(문안 예산만)
+  note-max: 2              # 글 문단(note) 장당 상한(DS-42)
+  points: true             # 아래 요점 상자(points)를 쓰나 — false면 린트 주의(DS-42)
+  extra-lines: 0           # 카드 · 칸 목록 설명 문안 예산에 더하는 줄(장 구성 안내가 읽는다 — 엔진은 재지 않는다)
+template:                  # 회사 양식 위에 만들 때(deck.template → brand/template.yaml). 양식의 안전 영역 안에서만 쓰는 값 — 분석 engine/src/template.js · 값 층 tokens.js templateLayer
+  decor-gap: 12            # 양식의 장식(머리띠 · 선 · 로고 · 바닥글 글)과 본문 사이
+  rail-gap: 24             # 양식의 세로 띠와 본문 사이
+  edge: 24                 # 장식이 없는 쪽의 슬라이드 가장자리 여백 최소
+  lead-gap: 8              # 양식 제목 영역 아래 끝 → 부제
+  head-gap: 20             # 머리(부제, 없으면 제목 영역) 아래 끝 → 본문 시작 — 양식의 선 · 띠가 이미 머리와 본문을 가른다
+  title-size: { min: 16, max: 36 }   # 본문 장 제목 크기 — 양식 값이 벗어나면 이 범위로
+  title-room: 28           # 제목 자리에 담겨야 할 한글 글자 수(줄 수 × 한 줄 글자) — 모자라면 두 줄이 들어갈 때까지 제목을 줄인다(우리 제목 크기까지만)
+  frame-size: { min: 20, max: 44 }   # 틀 장(표지 · 간지 · 맺음) 제목 크기 범위
 sizes:                     # 슬라이드 크기 — deck.size(브리프 size). 16x9가 위의 기본값이고, 나머지는 위 값을 덮어쓴다
   # 덮어쓸 수 있는 묶음: canvas · grid · card · diagram · table · chart · kpi · panel · image · gantt (색 · 서체 · 글자 크기는 못 바꾼다)
   # layout: pptxgenjs 내장 크기 이름. 없으면 canvas(pt) ÷ 72로 크기를 정의한다

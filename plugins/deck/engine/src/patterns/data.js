@@ -30,7 +30,7 @@ const noteSchema = { type: 'array', items: { type: 'string' }, minItems: 1, maxI
 export const chart = {
   name: 'chart',
   chrome: true,
-  summary: '차트 하나(+ 오른쪽 메모 선택). 회색 맥락 + 강조 하나, 직접 라벨. 유형 고르기: deck-compose references/chart-catalog.md',
+  summary: '차트 하나(+ 오른쪽 메모 선택). 회색 맥락 + 강조 하나, 직접 라벨',
   budget: [
     'chart.type 네이티브(데이터 편집): bar | bar-h | stacked | stacked-h | stacked-100 | line | area | combo | doughnut | waterfall | scatter | bubble',
     'chart.type 도형(DV-14, PowerPoint에 유형 없음): funnel | progress | slope | treemap | sankey | venn',
